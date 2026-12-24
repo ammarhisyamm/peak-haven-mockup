@@ -357,11 +357,21 @@ function buildGarment(kind: GarmentKind, w: number, h: number, d: number, ctx: B
     const xr = X / (w * 0.2);
     return d * 0.18 * t * t * Math.exp(-xr * xr * 2);
   };
-  const frontZ = (X: number, Y: number) => base + V * dome(X, Y) - neckDip(X, Y);
-  const backZ = (X: number, Y: number) => base + V * dome(X, Y);
+  // Soft creases where cloth bunches: a few diagonal folds from the chest down, stronger on the legs.
+  const creaseAmp = d * (kind === 'sweatpants' || kind === 'shorts' ? 0.16 : 0.12);
+  const crease = (X: number, Y: number, side: number) => {
+    const yn = Math.min(Math.max((Y - rim) / Hd, 0), 1);
+    const u = X / w;
+    const env = Math.sqrt(dome(X, Y));
+    const f = Math.sin(u * 9 + side * 1.3 + 2.2 * Math.sin(yn * 5 + u * 3)) * Math.sin(yn * 11 - u * 4 + side);
+    return creaseAmp * env * f * (0.4 + 0.6 * Math.sin(Math.PI * Math.min(yn * 1.2, 1)));
+  };
+  const frontZ = (X: number, Y: number) => base + V * dome(X, Y) + crease(X, Y, 1) - neckDip(X, Y);
+  const backZ = (X: number, Y: number) => base + V * dome(X, Y) + crease(X, Y, -1);
 
-  out.push({ geometry: garmentPanel(shape, w, h, frontZ), mat: 'body' });
-  out.push({ geometry: garmentPanel(shape, w, h, (x, y) => -backZ(x, y)), mat: 'body' });
+  // Panels are subdivided finer than the default so the creases read smoothly.
+  out.push({ geometry: garmentPanel(shape, w, h, frontZ, 4), mat: 'body' });
+  out.push({ geometry: garmentPanel(shape, w, h, (x, y) => -backZ(x, y), 4), mat: 'body' });
 
   // Hem band: a darker strip of rib knit across the bottom of tops.
   if (kind === 't-shirt' || kind === 'polo' || kind === 'hoodie' || kind === 'tank-top') {
