@@ -37,3 +37,13 @@ export function labelBand(kind: BottlePreset['kind'], r: number, H: number) {
     straightBottom,
   };
 }
+
+/** Widest arc a squarish label takes, so all of it can be seen from the front. */
+const FRONT_ARC = 1.9;
+
+/** Arc (radians) and height of a label that keeps the artwork's proportions on a body of radius `r`. */
+export function labelFit(aspect: number, r: number, bandHeight: number, fullArc: number): { arc: number; height: number } {
+  const limit = aspect < 1.6 ? FRONT_ARC : fullArc;
+  const arc = Math.min((bandHeight * aspect) / r, limit);
+  return { arc, height: Math.min((arc * r) / aspect, bandHeight) };
+}

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import filmPacks from './filmPacks.json';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 
 /** Geometry helpers that give the generic objects moulded corners, ribs, folds and film wrinkles. */
@@ -127,91 +128,49 @@ export function prism(r: number, h: number, sides: number, open = false): THREE.
   return g;
 }
 
-/** Smooth pseudo-random value in −1..1. */
-function noise(x: number, y: number): number {
-  return (Math.sin(x * 1.7 + y * 0.9 + 1.3) + Math.sin(x * 3.1 - y * 2.3 + 4.1) * 0.6 + Math.sin(x * 5.9 + y * 4.7) * 0.35) / 1.95;
-}
+type PackKind = keyof typeof filmPacks.packs;
 
-export interface FilmOptions {
-  w: number;
-  h: number;
-  /** How far one side bulges out. */
-  depth: number;
-  kind: 'pillow' | 'doypack';
-  sign: 1 | -1;
+/** Vertices of one film sheet, row by row from the bottom: x, height and depth as fractions of the pack's size. */
+function packSheet(kind: PackKind, side: 'front' | 'back'): Float32Array {
+  const pack = filmPacks.packs[kind];
+  const bytes = Uint8Array.from(atob(pack[side]), (c) => c.charCodeAt(0));
+  const raw = new Int16Array(bytes.buffer);
+  const scale = pack.size.map((s) => 1 / (filmPacks.unit * s));
+  return Float32Array.from(raw, (v, i) => v * scale[i % 3]);
 }
-
-/** Outline of a doypack's rounded base: how far the front swings out at the bottom, across u. */
-const baseCurve = (u: number) => Math.pow(Math.max(Math.sin(Math.PI * u), 0), 0.75);
 
 /**
- * One side of a filled film pack: heat-sealed edges, a full belly and wrinkles running out of the seals.
- * Pillow packs are sealed at top and bottom; doypacks stand on an open rounded base.
+ * One side of a filled film pack. The shape comes from a Blender cloth simulation (tools/film_packs.py):
+ * flat printed film, sealed at the edges and inflated, so folds and highlights fall as on a real pack.
  */
-export function filmSide({ w, h, depth, kind, sign }: FilmOptions): THREE.BufferGeometry {
-  const nx = 90;
-  const ny = 110;
-  const g = new THREE.PlaneGeometry(w, h, nx, ny);
+export function filmSide(kind: PackKind, side: 'front' | 'back', w: number, h: number, d: number): THREE.BufferGeometry {
+  const { nx, ny } = filmPacks;
+  const sheet = packSheet(kind, side);
+  const g = new THREE.PlaneGeometry(1, 1, nx, ny);
   const pos = g.attributes.position;
-  const sealV = kind === 'pillow' ? 0.055 : 0;
-  const topSeal = kind === 'pillow' ? 0.945 : 0.86;
+  const uv = g.attributes.uv;
+  const back = side === 'back';
   for (let i = 0; i < pos.count; i++) {
-    const u = pos.getX(i) / w + 0.5;
-    const v = pos.getY(i) / h + 0.5;
-    let z = 0;
-    let pull = 0;
-    if (v > sealV && v < topSeal) {
-      const s = (v - sealV) / (topSeal - sealV);
-      const across = Math.pow(Math.max(Math.sin(Math.PI * u), 0), 0.62);
-      const along =
-        kind === 'pillow'
-          ? Math.pow(Math.max(Math.sin(Math.PI * s), 0), 0.5)
-          : Math.pow(Math.max(Math.cos((s * Math.PI) / 2), 0), 0.55) * (0.9 + 0.1 * s);
-      const belly = kind === 'pillow' ? across * along : THREE.MathUtils.lerp(baseCurve(u), across, Math.min(s * 3, 1)) * along;
-      // Wrinkles fan out from the seals and fade towards the full middle.
-      const nearTop = Math.exp(-(1 - s) * 4.5);
-      const nearBottom = kind === 'pillow' ? Math.exp(-s * 4.5) : 0;
-      const nearSide = Math.exp(-Math.min(u, 1 - u) * 9);
-      const fan = Math.sin(u * 31 + noise(u * 4, 2) * 2.4) * (nearTop + nearBottom) * across;
-      const side = Math.sin(v * 38 + noise(v * 5, u * 3) * 2) * nearSide * across;
-      const crumple = noise(u * 7 + sign, v * 9) * 0.35;
-      z = belly * depth + depth * (fan * 0.15 + side * 0.11 + crumple * 0.16 * across) * Math.min(1, along * 3);
-      pull = belly * 0.06;
-      z = Math.max(z, 0);
-    } else if (kind === 'pillow') {
-      // Crimped heat seal.
-      z = Math.sin(v * h * (260 / h)) * depth * 0.03;
-    } else {
-      // Zipper: two pressed lines under the header.
-      const line = (at: number) => Math.exp(-Math.pow((v - at) / 0.0035, 2));
-      z = (line(0.885) + line(0.9)) * depth * 0.045;
-    }
-    pos.setX(i, pos.getX(i) * (1 - pull));
-    pos.setZ(i, sign * (z + depth * 0.012));
-  }
-  if (sign < 0) {
-    const idx = g.index!;
-    for (let i = 0; i < idx.count; i += 3) {
-      const a = idx.getX(i + 1);
-      idx.setX(i + 1, idx.getX(i + 2));
-      idx.setX(i + 2, a);
-    }
-    // Mirror u so the back artwork reads correctly from behind.
-    const uv = g.attributes.uv;
-    for (let i = 0; i < uv.count; i++) uv.setX(i, 1 - uv.getX(i));
+    const col = i % (nx + 1);
+    const row = ny - Math.floor(i / (nx + 1));
+    // Columns of the back run the other way, so it faces outwards and its artwork reads correctly.
+    const at = (row * (nx + 1) + (back ? nx - col : col)) * 3;
+    pos.setXYZ(i, sheet[at] * w, sheet[at + 1] * h, sheet[at + 2] * d);
+    uv.setXY(i, col / nx, row / ny);
   }
   g.computeVertexNormals();
   return g;
 }
 
-/** Base gusset closing the bottom of a doypack. */
-export function filmBase(w: number, depth: number): THREE.BufferGeometry {
+/** Closes the bottom of a stand-up pouch between both sheets. */
+export function filmBase(kind: PackKind, w: number, d: number): THREE.BufferGeometry {
+  const { nx } = filmPacks;
   const pts: THREE.Vector2[] = [];
-  for (const s of [1, -1]) {
-    for (let i = 0; i <= 32; i++) {
-      const u = s > 0 ? i / 32 : 1 - i / 32;
-      const b = baseCurve(u) * 0.9;
-      pts.push(new THREE.Vector2((u - 0.5) * w * (1 - b * 0.045), s * b * depth));
+  for (const side of ['front', 'back'] as const) {
+    const sheet = packSheet(kind, side);
+    for (let i = 0; i <= nx; i++) {
+      const at = (side === 'front' ? i : nx - i) * 3;
+      pts.push(new THREE.Vector2(sheet[at] * w, sheet[at + 2] * d));
     }
   }
   return new THREE.ShapeGeometry(new THREE.Shape(pts));

@@ -8,6 +8,7 @@ import {
   type SizeOverride,
 } from '../constants/presets';
 import type { LayoutId } from '../constants/layouts';
+import { DEFAULT_PLACEMENT, type Placement } from '../lib/artPlacement';
 import { NEUTRAL_COLOR, type ColorAdjust } from '../lib/colorAdjust';
 
 /** Everything that defines a mockup design. Changes to it are undoable. */
@@ -24,6 +25,8 @@ export interface EditorDoc {
   labelShift?: number;
   /** Color corrections for the artwork (lib/colorAdjust.ts). Optional so older projects still open. */
   color?: ColorAdjust;
+  /** How the artwork sits on the printed surface. Optional so older projects still open. */
+  placement?: Placement;
 }
 
 export const INITIAL_DOC: EditorDoc = {
@@ -35,6 +38,7 @@ export const INITIAL_DOC: EditorDoc = {
   layoutId: 'single',
   open: 0,
   color: NEUTRAL_COLOR,
+  placement: DEFAULT_PLACEMENT,
 };
 
 interface HistoryState {

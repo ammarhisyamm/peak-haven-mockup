@@ -1,4 +1,4 @@
-import { FLAT_KINDS } from '../lib/objectSpecs';
+import { FLAT_KINDS, isLathe } from '../lib/objectSpecs';
 import {
   Component,
   Suspense,
@@ -13,13 +13,14 @@ import {
 import { Canvas, useFrame, useThree, type RootState } from '@react-three/fiber';
 import { ContactShadows, Environment, OrbitControls } from '@react-three/drei';
 import * as THREE from 'three';
-import PackagingModel, { getModelLayout, useSceneTextures } from './PackagingModel';
+import PackagingModel, { getModelLayout, usePrintTextures, useSceneTextures } from './PackagingModel';
 import SceneBackdrop from './SceneBackdrop';
 import StudioEnvironment from './StudioEnvironment';
 import { getLayout, placeInstances, type LayoutId } from '../constants/layouts';
 import { canOpen, type ArtworkMap, type FinishId, type PackagingPreset } from '../constants/presets';
 import type { ViewSettings } from '../state/settings';
 import { type ColorAdjust } from '../lib/colorAdjust';
+import type { Placement } from '../lib/artPlacement';
 import { useAdjustedTextures } from '../lib/useAdjustedTextures';
 
 export type ViewName = 'front' | 'angle' | 'side' | 'top';
@@ -62,6 +63,7 @@ const VIEW_DIRECTIONS: Record<ViewName, Vec3> = {
 
 /** Low, flat objects show their top at 3/4, so they are seen from higher up. */
 const FLAT_ANGLE: Vec3 = [0.55, 1.5, 1.5];
+const ROUND_ANGLE: Vec3 = [0.35, 0.46, 1.7];
 
 interface Framing {
   target: THREE.Vector3;
@@ -164,6 +166,7 @@ interface SceneContentProps {
   animationRef: MutableRefObject<Animation | null>;
   labelShift: number;
   color: ColorAdjust;
+  placement: Placement;
   settings: ViewSettings;
 }
 
@@ -178,11 +181,13 @@ function SceneContent({
   animationRef,
   labelShift,
   color,
+  placement,
   settings,
 }: SceneContentProps) {
   // Loaded once and shared by every instance in the layout.
-  const loadedTextures = useSceneTextures(artwork, preset);
-  const textures = useAdjustedTextures(loadedTextures, color);
+  const loadedTextures = useSceneTextures(artwork, preset, placement.dieline);
+  const adjusted = useAdjustedTextures(loadedTextures, color);
+  const textures = usePrintTextures(adjusted, preset, placement, baseColor, finish);
   const layout = useMemo(() => getModelLayout(preset), [preset]);
   const placed = useMemo(() => placeInstances(getLayout(layoutId), layout.size), [layoutId, layout.size]);
   const rootRef = useRef<THREE.Group>(null);
@@ -221,6 +226,7 @@ function SceneContent({
               baseColor={baseColor}
               openRef={openRef}
               labelShift={labelShift}
+              placement={placement}
             />
           </group>
         ))}
@@ -272,6 +278,7 @@ export interface SceneViewportProps {
   /** Bottle label rotation around the body, in degrees. */
   labelShift: number;
   color: ColorAdjust;
+  placement: Placement;
   settings: ViewSettings;
   panMode: boolean;
   /** Horizontal shift (px) of the image so the model centers beside floating panels. */
@@ -279,7 +286,7 @@ export interface SceneViewportProps {
 }
 
 const SceneViewport = forwardRef<SceneViewportHandle, SceneViewportProps>(function SceneViewport(
-  { preset, artwork, finish, baseColor, layoutId, open, labelShift, color, settings, panMode, viewOffsetPx },
+  { preset, artwork, finish, baseColor, layoutId, open, labelShift, color, placement, settings, panMode, viewOffsetPx },
   ref,
 ) {
   const stateRef = useRef<RootState | null>(null);
@@ -312,9 +319,11 @@ const SceneViewport = forwardRef<SceneViewportHandle, SceneViewportProps>(functi
     setViewState((v) => ({ dir: null, nonce: v.nonce }));
   }, [preset.id, layoutId, sizeKey]);
 
+  // Labels curve away on round products, so 3/4 turns them less.
+  const round = preset.category === 'bottle' || (preset.category === 'object' && isLathe(preset.kind));
   const requested = view.dir ?? layoutDef.view ?? VIEW_DIRECTIONS.angle;
   const flat = preset.category === 'object' && (FLAT_KINDS.includes(preset.kind) || preset.kind === 'insert' || preset.kind === 'sleeve-box');
-  const direction = flat && requested === VIEW_DIRECTIONS.angle ? FLAT_ANGLE : requested;
+  const direction = flat && requested === VIEW_DIRECTIONS.angle ? FLAT_ANGLE : round && requested === VIEW_DIRECTIONS.angle ? ROUND_ANGLE : requested;
   const framingKey = `${preset.id}:${layoutId}:${sizeKey}:${view.nonce}:${lidUp}`;
   const initial = useMemo(() => computeFraming(bounds, 16 / 10, direction), []); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -458,6 +467,7 @@ const SceneViewport = forwardRef<SceneViewportHandle, SceneViewportProps>(functi
         animationRef={animationRef}
         labelShift={labelShift}
         color={color}
+        placement={placement}
         settings={settings}
       />
 

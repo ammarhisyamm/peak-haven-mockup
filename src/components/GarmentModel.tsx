@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { useGLTF } from '@react-three/drei';
 import { DecalGeometry } from 'three/examples/jsm/geometries/DecalGeometry.js';
 import { FINISHES, type FinishId } from '../constants/presets';
+import type { Placement } from '../lib/artPlacement';
 import type { ObjectKind } from '../lib/objectSpecs';
 
 interface GarmentModelSpec {
@@ -152,6 +153,11 @@ function buildPrint(
   return geo;
 }
 
+/** Print area after the user's own size and position. */
+function moved(area: GarmentModelSpec['front'], { size, x, y }: Placement): GarmentModelSpec['front'] {
+  return { x: area.x + x * 0.5, y: area.y + y * 0.5, w: area.w * size, h: area.h * size };
+}
+
 function aspectOf(tex: THREE.Texture | null | undefined): number {
   const img = tex?.image as { width?: number; height?: number } | undefined;
   return img?.width && img?.height ? img.width / img.height : 1;
@@ -165,6 +171,7 @@ export function GarmentModel({
   finish,
   front,
   back,
+  placement,
 }: {
   spec: GarmentModelSpec;
   size: [number, number, number];
@@ -172,6 +179,7 @@ export function GarmentModel({
   finish: FinishId;
   front: THREE.Texture | null | undefined;
   back: THREE.Texture | null | undefined;
+  placement: Placement;
 }) {
   const { scene } = useGLTF(spec.url);
   const [w, h, d] = size;
@@ -216,12 +224,12 @@ export function GarmentModel({
   const backAspect = back ? aspectOf(back) / stretch : null;
 
   const frontPrint = useMemo(
-    () => (frontAspect === null ? null : buildPrint(mesh, box, spec.front, 1, frontAspect, spec.drawstrings)),
-    [mesh, box, spec, frontAspect],
+    () => (frontAspect === null ? null : buildPrint(mesh, box, moved(spec.front, placement), 1, frontAspect, spec.drawstrings)),
+    [mesh, box, spec, frontAspect, placement],
   );
   const backPrint = useMemo(
-    () => (backAspect === null ? null : buildPrint(mesh, box, spec.back, -1, backAspect)),
-    [mesh, box, spec, backAspect],
+    () => (backAspect === null ? null : buildPrint(mesh, box, moved(spec.back, placement), -1, backAspect)),
+    [mesh, box, spec, backAspect, placement],
   );
   useEffect(() => () => frontPrint?.dispose(), [frontPrint]);
   useEffect(() => () => backPrint?.dispose(), [backPrint]);

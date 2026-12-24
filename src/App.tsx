@@ -44,6 +44,7 @@ import { saveProject, toStoredProject, type StoredProject } from './lib/projects
 import { useEditor, type EditorDoc } from './state/editor';
 import { DEFAULT_SETTINGS, type ViewSettings } from './state/settings';
 import { NEUTRAL_COLOR } from './lib/colorAdjust';
+import { DEFAULT_PLACEMENT } from './lib/artPlacement';
 import { useTheme } from './state/theme';
 import { Badge } from './components/reui/badge';
 import { Button } from './components/ui/button';
@@ -263,6 +264,8 @@ export default function App() {
           onLabelShift={(labelShift) => update({ labelShift }, 'labelShift')}
           color={doc.color ?? NEUTRAL_COLOR}
           onColor={(color) => update({ color }, 'color')}
+          placement={doc.placement ?? DEFAULT_PLACEMENT}
+          onPlacement={(placement) => update({ placement }, 'placement')}
         />
       );
       break;
@@ -377,6 +380,7 @@ export default function App() {
                 open={doc.open}
                 labelShift={doc.labelShift ?? 0}
                 color={doc.color ?? NEUTRAL_COLOR}
+                placement={doc.placement ?? DEFAULT_PLACEMENT}
                 settings={settings}
                 panMode={panMode}
                 viewOffsetPx={0}

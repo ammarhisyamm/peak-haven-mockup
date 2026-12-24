@@ -20,8 +20,9 @@ import { buildDieline, sliceDielineTexture } from '../lib/dieline';
 import { applyCoat, makeGlass } from '../lib/materials';
 import { WALL_SLOTS, flapGeometry, lidGeometry, wallsGeometry } from '../lib/boxGeometry';
 import { getFluteTexture, getGrainTextures } from '../lib/paperTexture';
-import { FULL_WRAP, bottleParts, labelBand } from '../lib/shapes';
-import { ObjectMesh } from './ObjectModels';
+import { FULL_WRAP, bottleParts, labelBand, labelFit } from '../lib/shapes';
+import { hasAlpha, isDielineShaped, textureAspect, usePlacedTextures, type Placement, type Surfaces } from '../lib/artPlacement';
+import { ObjectMesh, TOP_REPEATS_FRONT, objectSurfaces } from './ObjectModels';
 
 /* ------------------------------------------------------------------ */
 /* Layout / scaling                                                   */
@@ -91,7 +92,8 @@ interface SurfaceOptions {
 function applySurface(material: THREE.MeshPhysicalMaterial, { map, baseColor, finish }: SurfaceOptions) {
   const preset = FINISHES[finish];
   const grain = preset.grain ? getGrainTextures(preset.grain) : null;
-  const before = `${!!material.map}|${!!material.bumpMap}|${material.clearcoat > 0}`;
+  const before = `${!!material.map}|${!!material.bumpMap}|${material.clearcoat > 0}|${material.transparent}`;
+  material.transparent = !!map?.userData.alpha;
   // Artwork shows its true colors; plain surfaces use the finish tone or the picked base color.
   material.map = map ?? grain?.color ?? null;
   material.bumpMap = grain?.bump ?? null;
@@ -100,7 +102,7 @@ function applySurface(material: THREE.MeshPhysicalMaterial, { map, baseColor, fi
   material.roughness = preset.roughness;
   material.metalness = preset.metalness;
   applyCoat(material, finish);
-  if (before !== `${!!material.map}|${!!material.bumpMap}|${material.clearcoat > 0}`) material.needsUpdate = true;
+  if (before !== `${!!material.map}|${!!material.bumpMap}|${material.clearcoat > 0}|${material.transparent}`) material.needsUpdate = true;
 }
 
 /** Inside of an opened box: plain board in the finish's interior tone. */
@@ -217,16 +219,25 @@ function useArtworkTextures(artwork: ArtworkMap, faces: FaceKey[]): TextureMap {
  * per-face upload takes precedence over its slice. Call once per scene and share the result
  * between layout instances.
  */
-export function useSceneTextures(artwork: ArtworkMap, preset: PackagingPreset): TextureMap {
+export function useSceneTextures(artwork: ArtworkMap, preset: PackagingPreset, asDieline?: boolean): TextureMap {
   const faces = useMemo<FaceKey[]>(() => [...facesForCategory(preset.category), 'dieline'], [preset.category]);
   const loaded = useArtworkTextures(artwork, faces);
   const dieline = useMemo(() => buildDieline(preset), [preset]);
   const dielineTexture = loaded.dieline ?? null;
-  const slices = useMemo(
-    () => (dielineTexture ? sliceDielineTexture(dielineTexture, dieline) : {}),
-    [dielineTexture, dieline],
+  const slices = useMemo<TextureMap>(() => {
+    if (!dielineTexture) return {};
+    if (asDieline ?? isDielineShaped(textureAspect(dielineTexture) ?? 1, dieline.width / dieline.height)) return sliceDielineTexture(dielineTexture, dieline);
+    // Not a dieline: show the whole design on each face instead of cutting it up across the box.
+    const faces = LOGO_FACES.filter((face) => dieline.panels.some((p) => p.face === face));
+    return Object.fromEntries(faces.map((face) => [face, dielineTexture]));
+  }, [dielineTexture, dieline, asDieline]);
+  useEffect(
+    () => () =>
+      Object.values(slices).forEach((t) => {
+        if (t !== dielineTexture) t?.dispose();
+      }),
+    [slices, dielineTexture],
   );
-  useEffect(() => () => Object.values(slices).forEach((t) => t?.dispose()), [slices]);
 
   return useMemo(() => {
     const merged: TextureMap = { ...slices };
@@ -237,11 +248,40 @@ export function useSceneTextures(artwork: ArtworkMap, preset: PackagingPreset): 
   }, [slices, loaded, faces]);
 }
 
-/** Width / height of the part of the image a texture shows (1 when unknown). */
-function textureAspect(texture: THREE.Texture | null): number {
-  const image = texture?.image as { width?: number; height?: number } | undefined;
-  if (!texture || !image?.width || !image?.height) return 1;
-  return (image.width * texture.repeat.x) / (image.height * texture.repeat.y);
+/** Faces that show an upload which is a logo or picture rather than a filled-in dieline. */
+const LOGO_FACES: FaceKey[] = ['front', 'back', 'left', 'right', 'top', 'label'];
+/** The printed surfaces of a preset, for placing artwork on them without stretching it. */
+function printSurfaces(preset: PackagingPreset, textures: TextureMap): Surfaces {
+  if (preset.category === 'object') {
+    // The object's own size: its bounds also include poles, handles and the like.
+    const { width, height, depth } = preset.dimensions;
+    const k = getModelLayout(preset).unitsPerMm;
+    return objectSurfaces(preset.kind, [width * k, height * k, depth * k], textures);
+  }
+  const out: Surfaces = {};
+  for (const { face, w, h } of buildDieline(preset).panels) {
+    const isVialLabel = face === 'label' || (preset.category === 'bottle' && preset.kind === 'vial');
+    const texture = textures[face];
+    if (preset.category !== 'bottle' && !isVialLabel) {
+      out[face] = { aspect: w / h };
+      continue;
+    }
+    if (!texture) continue;
+    // Vials always carry a paper label, so see-through logos get one all round. Other labels take the design's shape.
+    if (isVialLabel && hasAlpha(texture)) out[face] = { aspect: w / h, safe: [0.33, 0.67, 0, 1] };
+    else out[face] = { aspect: textureAspect(texture) ?? 1, overlay: true };
+  }
+  return out;
+}
+
+/** Final face textures: artwork placed on each surface in its own proportions. */
+export function usePrintTextures(loaded: TextureMap, preset: PackagingPreset, placement: Placement, baseColor: string, finish: FinishId): TextureMap {
+  const textures = useMemo<TextureMap>(() => {
+    const repeats = preset.category === 'object' && TOP_REPEATS_FRONT.has(preset.kind);
+    return repeats && loaded.front && !loaded.back ? { ...loaded, back: loaded.front } : loaded;
+  }, [loaded, preset]);
+  const surfaces = useMemo(() => printSurfaces(preset, textures), [preset, textures]);
+  return usePlacedTextures(textures, surfaces, placement, FINISHES[finish].baseColor ?? baseColor);
 }
 
 /* ------------------------------------------------------------------ */
@@ -453,12 +493,11 @@ function BottleMesh({
   // artwork's aspect ratio so images aren't stretched; wide artwork wraps further round the bottle.
   const band = labelBand(kind, r, H);
   const fullWrap = Math.PI * 2 * FULL_WRAP;
-  const labelArc = labelTexture
-    ? THREE.MathUtils.clamp((band.height * textureAspect(labelTexture)) / r, 0.35, fullWrap)
-    : fullWrap;
+  const labelAspect = textureAspect(labelTexture);
+  const label = labelAspect === null ? { arc: fullWrap, height: band.height } : labelFit(labelAspect, r, band.height, fullWrap);
   const labelGeometry = useDisposable(
-    () => new THREE.CylinderGeometry(r * 1.004, r * 1.004, band.height, 128, 1, true, -labelArc / 2, labelArc),
-    [r, band.height, labelArc],
+    () => new THREE.CylinderGeometry(r * 1.004, r * 1.004, label.height, 128, 1, true, -label.arc / 2, label.arc),
+    [r, label.height, label.arc],
   );
 
   // Cap pieces.
@@ -670,10 +709,12 @@ export interface PackagingModelProps {
   openRef: MutableRefObject<number>;
   /** Bottle label rotation around the body, in degrees. */
   labelShift?: number;
+  /** The user's size and position for the artwork. */
+  placement: Placement;
 }
 
 /** One packaging model for the active preset, resting on the floor (y = 0) and centered on the origin. */
-export default function PackagingModel({ preset, textures, finish, baseColor, openRef, labelShift = 0 }: PackagingModelProps) {
+export default function PackagingModel({ preset, textures, finish, baseColor, openRef, labelShift = 0, placement }: PackagingModelProps) {
   const layout = useMemo(() => getModelLayout(preset), [preset]);
   const surface = { textures, baseColor, finish };
 
@@ -697,7 +738,7 @@ export default function PackagingModel({ preset, textures, finish, baseColor, op
     case 'object': {
       const { width, height, depth } = preset.dimensions;
       const k = layout.unitsPerMm;
-      return <ObjectMesh key={preset.id} kind={preset.kind} size={[width * k, height * k, depth * k]} openRef={openRef} {...surface} />;
+      return <ObjectMesh key={preset.id} kind={preset.kind} size={[width * k, height * k, depth * k]} openRef={openRef} placement={placement} {...surface} />;
     }
     case 'box':
       return (

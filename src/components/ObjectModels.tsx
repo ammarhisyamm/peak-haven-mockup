@@ -19,6 +19,8 @@ import { applyCoat, makeGlass } from '../lib/materials';
 import { mergeGeometries, mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { lidGeometry, wallsGeometry } from '../lib/boxGeometry';
 import { facets, filmBase, filmSide, prism, revolve, roundCorners, sideProfile, softBox, tube } from '../lib/objectGeometry';
+import { textureAspect, uvAspect, type Placement, type SafeArea, type Surfaces } from '../lib/artPlacement';
+import { labelFit } from '../lib/shapes';
 import type { TextureMap } from './PackagingModel';
 import { GarmentModel, ModelBoundary, garmentModel } from './GarmentModel';
 
@@ -205,6 +207,47 @@ function labelProfile(outlines: [number, number][][], y0: number, y1: number): T
   });
 }
 
+/** Radius halfway up a label. */
+function profileRadius(profile: THREE.Vector2[]): number {
+  return profile[Math.floor(profile.length / 2)].x;
+}
+
+/** Length of a label's outline, measured along the wall. */
+function profileLength(profile: THREE.Vector2[]): number {
+  let length = 0;
+  for (let i = 1; i < profile.length; i++) length += profile[i].distanceTo(profile[i - 1]);
+  return length;
+}
+
+/**
+ * Label wrapped on a body whose radius may change with height. Artwork keeps its proportions on cones and
+ * bowls: a partial label has straight, upright sides, and a full wrap is undistorted at the front with the
+ * difference taken up towards the seam at the back.
+ */
+function wrapLabel(profile: THREE.Vector2[], arc: number): THREE.BufferGeometry {
+  const cols = 96;
+  const full = arc > Math.PI * 1.9;
+  const g = new THREE.PlaneGeometry(1, 1, cols, profile.length - 1);
+  const pos = g.attributes.position;
+  const uv = g.attributes.uv;
+  const mid = profileRadius(profile);
+  const total = profileLength(profile);
+  const along = profile.map(() => 0);
+  for (let i = 1; i < profile.length; i++) along[i] = along[i - 1] + profile[i].distanceTo(profile[i - 1]);
+  for (let i = 0; i < pos.count; i++) {
+    // Plane rows run from top to bottom.
+    const row = profile.length - 1 - Math.floor(i / (cols + 1));
+    const s = ((i % (cols + 1)) / cols) * 2 - 1;
+    const { x: radius, y } = profile[row];
+    const k = radius / mid;
+    const angle = (s * arc * (full ? 1 : 1 / k)) / 2;
+    pos.setXYZ(i, Math.sin(angle) * radius, y, Math.cos(angle) * radius);
+    uv.setXY(i, 0.5 + (full ? k * s + (1 - k) * s ** 3 : s) / 2, along[row] / total);
+  }
+  g.computeVertexNormals();
+  return g;
+}
+
 function buildLathe(kind: LatheKind, w: number, h: number, ctx: BuildContext): MeshDesc[] {
   const spec = LATHE_SPECS[kind];
   const r = w / 2;
@@ -216,23 +259,22 @@ function buildLathe(kind: LatheKind, w: number, h: number, ctx: BuildContext): M
 
   const label = spec.label;
   if (label && (label.always || ctx.frontAspect !== null)) {
-    const bandH = (label.y1 - label.y0) * h;
     // Follow the real wall, so the label neither sinks into it nor floats.
     const walls = spec.parts
       .filter((p) => p.mat !== 'liquid' && p.mat !== 'wax')
       .map((p) => roundCorners(p.pts.map(([x, y]) => [x * r, y * h]), (p.round ?? PART_ROUND[p.mat] ?? 0.05) * r));
-    const profile = labelProfile(walls, label.y0 * h, label.y1 * h);
-    const rMid = profile[Math.floor(profile.length / 2)].x;
-    const full = Math.PI * 2;
-    const arc =
-      label.wrap === 'full' || ctx.frontAspect === null
-        ? full
-        : THREE.MathUtils.clamp((bandH * ctx.frontAspect) / rMid, 0.35, full);
-    out.push({
-      geometry: new THREE.LatheGeometry(profile, 96, -arc / 2, arc),
-      mat: 'art',
-      renderOrder: 3,
-    });
+    let y0 = label.y0 * h;
+    let y1 = label.y1 * h;
+    let arc = Math.PI * 2;
+    if (label.wrap !== 'full' && ctx.frontAspect !== null) {
+      const band = labelProfile(walls, y0, y1);
+      const fitted = labelFit(ctx.frontAspect, profileRadius(band), profileLength(band), Math.PI * 2);
+      const trim = ((y1 - y0) * (1 - fitted.height / profileLength(band))) / 2;
+      arc = fitted.arc;
+      y0 += trim;
+      y1 -= trim;
+    }
+    out.push({ geometry: wrapLabel(labelProfile(walls, y0, y1), arc), mat: 'art', renderOrder: 3 });
   }
 
   for (const extra of spec.extras ?? []) {
@@ -537,6 +579,21 @@ function faceArt(out: MeshDesc[], ctx: BuildContext, w: number, h: number, pos: 
   out.push({ geometry: artPlane(w, h, r), mat: back ? 'artBack' : 'art', position: pos, rotation: rot });
 }
 
+/** Leaning panel that narrows towards the bottom. The print stays straight and the panel's sides crop it. */
+function taperedFace(top: number, bottom: number, height: number, zTop: number, zBottom: number): THREE.BufferGeometry {
+  const g = new THREE.PlaneGeometry(top, height);
+  const pos = g.attributes.position;
+  const uv = g.attributes.uv;
+  for (let i = 0; i < pos.count; i++) {
+    const up = pos.getY(i) > 0;
+    const x = (Math.sign(pos.getX(i)) * (up ? top : bottom)) / 2;
+    pos.setXYZ(i, x, up ? height : 0, (up ? zTop : zBottom) + EPS);
+    uv.setX(i, 0.5 + x / top);
+  }
+  g.computeVertexNormals();
+  return g;
+}
+
 /** Artwork that always shows (base color when empty), e.g. printed packaging faces. */
 function printedFace(out: MeshDesc[], w: number, h: number, pos: Vec3, rot: Vec3 = [0, 0, 0], back = false, r = 0, uv?: [number, number, number, number]) {
   out.push({ geometry: artPlane(w, h, r, uv), mat: back ? 'artBack' : 'art', position: pos, rotation: rot });
@@ -723,11 +780,9 @@ function buildComposite(kind: CompositeKind, w: number, h: number, d: number, ct
       add(box(bw - 2 * t, t, bd - 2 * t), 'interior', [0, t / 2, 0]);
       Object.assign(add(wallsGeometry(w, lidH - t, d, t, fold), 'body', [0, h - lidH, 0]), { mats: LID_WALL_MATS, open: lift });
       Object.assign(add(lidGeometry(w, d, t), 'body', [0, h - t, -d / 2]), { mats: LID_MATS, open: lift });
-      // The print runs on under the lid, as wrapped paper does.
-      const baseFace = baseH - fold;
-      printedFace(out, bw - 2 * fold, baseFace, [0, baseFace / 2, bd / 2 + EPS], [0, 0, 0], false, 0, [0, 1, 0, baseFace / h]);
-      printedFace(out, w - 2 * fold, lidH - fold, [0, h - lidH + (lidH - fold) / 2, d / 2 + EPS], [0, 0, 0], false, 0, [0, 1, 1 - lidH / h, 1 - fold / h]);
-      out[out.length - 1].open = lift;
+      // The front print sits below the lid, so the design is never cut by its edge.
+      const baseFace = h - lidH;
+      printedFace(out, bw - 2 * fold, baseFace, [0, baseFace / 2, bd / 2 + EPS]);
       if (ctx.backAspect !== null) {
         const [pw, ph] = fit(w * 0.8, d * 0.8, ctx.backAspect);
         add(artPlane(pw, ph), 'artBack', [0, h + EPS, 0], [-Math.PI / 2, 0, 0]).open = lift;
@@ -856,9 +911,7 @@ function buildComposite(kind: CompositeKind, w: number, h: number, d: number, ct
       add(prism(r * 1.035, t, 6), 'body', [0, h - t / 2, 0]).open = lift;
       // Flat front face (side length = r), apothem r·cos30.
       const apo = r * Math.cos(Math.PI / 6);
-      printedFace(out, r * 0.99, baseH, [0, baseH / 2, apo + EPS], [0, 0, 0], false, 0, [0, 1, 0, baseH / h]);
-      printedFace(out, r * 1.02, lidH * 0.99, [0, h - lidH / 2, apo * 1.035 + EPS], [0, 0, 0], false, 0, [0, 1, 1 - lidH / h, 1]);
-      out[out.length - 1].open = lift;
+      printedFace(out, r * 0.99, h - lidH, [0, (h - lidH) / 2, apo + EPS]);
       break;
     }
     case 'clear-box': {
@@ -914,7 +967,7 @@ function buildComposite(kind: CompositeKind, w: number, h: number, d: number, ct
         g.rotateY(-Math.PI / 2);
         add(g, 'body', [s * (w / 2) - (s > 0 ? 0 : -t), 0, 0]);
       }
-      printedFace(out, w, h - h * 0.62, [0, h * 0.81, -d / 2 + t + EPS], [0, 0, 0], false, 0, [0, 1, 0.62, 1]);
+      printedFace(out, w, h - h * 0.62, [0, h * 0.81, -d / 2 + t + EPS]);
       printedFace(out, w, lip, [0, lip / 2, d / 2 + EPS], [0, 0, 0], true);
       // Products inside.
       const cols = 4;
@@ -956,11 +1009,9 @@ function buildComposite(kind: CompositeKind, w: number, h: number, d: number, ct
     }
     case 'pouch':
     case 'chip-bag': {
-      const pack = kind === 'chip-bag' ? 'pillow' : 'doypack';
-      const depth = d / 2;
-      add(filmSide({ w, h, depth, kind: pack, sign: 1 }), 'art', [0, h / 2, 0]);
-      add(filmSide({ w, h, depth, kind: pack, sign: -1 }), 'artBack', [0, h / 2, 0]);
-      if (pack === 'doypack') add(filmBase(w, depth), 'body', [0, h * 0.004, 0], [Math.PI / 2, 0, 0]);
+      add(filmSide(kind, 'front', w, h, d), 'art');
+      add(filmSide(kind, 'back', w, h, d), 'artBack');
+      if (kind === 'pouch') add(filmBase(kind, w, d), 'body', [0, h * 0.004, 0], [Math.PI / 2, 0, 0]);
       break;
     }
     case 'paper-bag': {
@@ -1018,8 +1069,8 @@ function buildComposite(kind: CompositeKind, w: number, h: number, d: number, ct
       walls.computeVertexNormals();
       add(walls, 'body', [0, bodyH / 2, 0]);
       add(box(w * flare, 0.01, d * flare), 'body', [0, 0.005, 0]);
-      add(cyl(rt * 1.004, rb * 1.004, bodyH, 1, true, -Math.PI / 4, Math.PI / 2), 'art', [0, bodyH / 2, 0]);
-      add(cyl(rt * 1.004, rb * 1.004, bodyH, 1, true, Math.PI - Math.PI / 4, Math.PI / 2), 'artBack', [0, bodyH / 2, 0]);
+      add(taperedFace(w, w * flare, bodyH, d / 2, (d / 2) * flare), 'art');
+      add(taperedFace(w, w * flare, bodyH, d / 2, (d / 2) * flare), 'artBack', undefined, [0, Math.PI, 0]);
       // Folded top: two side flaps under a lid whose tongue tucks over the front.
       const t = Math.max(w * 0.008, 0.005);
       const hw = w / 2;
@@ -1394,21 +1445,64 @@ function makeMaterials(): Materials {
 
 function setSurface(m: THREE.MeshPhysicalMaterial, map: THREE.Texture | null, baseColor: string, finish: FinishId, fabric: boolean) {
   const f = FINISHES[finish];
-  const before = `${!!m.map}|${!!m.bumpMap}`;
+  const before = `${!!m.map}|${!!m.bumpMap}|${m.transparent}`;
   m.map = map;
+  m.transparent = !!map?.userData.alpha;
   m.bumpMap = fabric ? getFabricTexture() : null;
   m.bumpScale = fabric ? 0.35 : 1.2;
   m.color.set(map ? '#ffffff' : (f.baseColor ?? baseColor));
   m.roughness = fabric ? Math.max(f.roughness, 0.85) : f.roughness;
   m.metalness = fabric ? 0 : f.metalness;
   applyCoat(m, fabric ? 'kraft' : finish);
-  if (before !== `${!!m.map}|${!!m.bumpMap}`) m.needsUpdate = true;
+  if (before !== `${!!m.map}|${!!m.bumpMap}|${m.transparent}`) m.needsUpdate = true;
 }
 
-function aspectOf(tex: THREE.Texture | undefined): number | null {
-  const img = tex?.image as { width?: number; height?: number } | undefined;
-  if (!tex || !img?.width || !img?.height) return null;
-  return img.width / img.height;
+/** Objects whose front artwork is a separate sticker or print sized to the design itself. */
+const FRONT_OVERLAY: ReadonlySet<ObjectKind> = new Set<ObjectKind>(['clear-box', 'food-container', 'perfume-bottle', 'jerry-can']);
+const BACK_OVERLAY: ReadonlySet<ObjectKind> = new Set<ObjectKind>(['laptop', 'gift-box', 'lid-box']);
+/** Boxes that lead with their top: it repeats the front design until it gets its own. */
+export const TOP_REPEATS_FRONT: ReadonlySet<ObjectKind> = new Set<ObjectKind>(['lid-box', 'sleeve-box']);
+
+/** Screens, badges and framed prints are white behind the design, whatever color the product has. */
+const WHITE_GROUND: ReadonlySet<ObjectKind> = new Set<ObjectKind>(['phone', 'tablet', 'laptop', 'watch', 'frame', 'lanyard']);
+
+/** Where a logo can sit without being covered, cut or turned away from the viewer. */
+function safeArea(kind: ObjectKind, w: number, h: number, d: number): SafeArea | undefined {
+  if (isLathe(kind)) return LATHE_SPECS[kind].label?.wrap === 'full' ? [0.33, 0.67, 0.06, 0.94] : undefined;
+  switch (kind) {
+    case 'window-box':
+      return [0.06, 0.94, 0.03, 0.33];
+    case 'takeout-box':
+      return [0.17, 0.83, 0.06, 0.82];
+    case 'phone-case':
+      return [0.08, 0.92, 0.06, 0.94 - (w * 0.46) / h];
+    case 'insert':
+      return [0.05, 0.95, 0.04, 0.47 - Math.min(w / 7.8, d * 0.3) / d];
+    case 'pouch':
+      return [0.1, 0.9, 0.12, 0.84];
+    case 'chip-bag':
+      return [0.1, 0.9, 0.1, 0.9];
+    default:
+      return undefined;
+  }
+}
+
+/** The printed surfaces of an object at this size, for placing artwork on them. */
+export function objectSurfaces(kind: ObjectKind, size: [number, number, number], textures: TextureMap): Surfaces {
+  if (garmentModel(kind)) return {};
+  const [w, h, d] = size;
+  const meshes = buildObject(kind, w, h, d, { frontAspect: textureAspect(textures.front), backAspect: textureAspect(textures.back) });
+  const aspect = (mat: MatName) => uvAspect(meshes.filter((m) => m.mat === mat));
+  const front = aspect('art');
+  const back = aspect('artBack');
+  meshes.forEach((m) => m.geometry.dispose());
+  const safe = safeArea(kind, w, h, d);
+  const background = WHITE_GROUND.has(kind) ? '#ffffff' : undefined;
+  const sticker = isLathe(kind) && !LATHE_SPECS[kind].label?.always;
+  return {
+    ...(front !== null && { front: { aspect: front, safe, background, overlay: sticker || FRONT_OVERLAY.has(kind) } }),
+    ...(back !== null && { back: { aspect: back, safe, background, overlay: BACK_OVERLAY.has(kind) } }),
+  };
 }
 
 interface ObjectMeshProps {
@@ -1419,16 +1513,18 @@ interface ObjectMeshProps {
   finish: FinishId;
   /** Shared opening target (0..1), read every frame. */
   openRef: MutableRefObject<number>;
+  /** Size and position of the print on garments; other surfaces get artwork that is already placed. */
+  placement: Placement;
 }
 
 export function ObjectMesh(props: ObjectMeshProps) {
   const spec = garmentModel(props.kind);
   if (!spec) return <BuiltObject {...props} />;
-  const { size, textures, baseColor, finish } = props;
+  const { size, textures, baseColor, finish, placement } = props;
   return (
     <ModelBoundary key={spec.url} fallback={<BuiltObject {...props} />}>
       <Suspense fallback={null}>
-        <GarmentModel spec={spec} size={size} baseColor={baseColor} finish={finish} front={textures.front} back={textures.back} />
+        <GarmentModel spec={spec} size={size} baseColor={baseColor} finish={finish} front={textures.front} back={textures.back} placement={placement} />
       </Suspense>
     </ModelBoundary>
   );
@@ -1446,8 +1542,8 @@ function BuiltObject({
   const [w, h, d] = size;
   const front = textures.front;
   const back = textures.back;
-  const frontAspect = aspectOf(front);
-  const backAspect = aspectOf(back);
+  const frontAspect = textureAspect(front);
+  const backAspect = textureAspect(back);
   const fabric = isGarment(kind) || kind === 'hat' || kind === 'tote-bag';
 
   const meshes = useMemo(
