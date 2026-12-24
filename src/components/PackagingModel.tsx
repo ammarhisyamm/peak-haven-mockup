@@ -66,10 +66,10 @@ function useDisposable<T extends { dispose: () => void }>(factory: () => T, deps
   return value;
 }
 
-/** Creates `count` standard materials that live as long as the component (or until count changes). */
-function useMaterials(count: number): THREE.MeshStandardMaterial[] {
+/** Creates `count` physical materials (standard PBR plus clearcoat) that live as long as the component. */
+function useMaterials(count: number): THREE.MeshPhysicalMaterial[] {
   const materials = useMemo(
-    () => Array.from({ length: count }, () => new THREE.MeshStandardMaterial()),
+    () => Array.from({ length: count }, () => new THREE.MeshPhysicalMaterial()),
     [count],
   );
   useEffect(() => () => materials.forEach((m) => m.dispose()), [materials]);
@@ -86,10 +86,10 @@ interface SurfaceOptions {
  * Applies finish, color, artwork and paper grain to a material. The shader is recompiled
  * only when a map is added or removed.
  */
-function applySurface(material: THREE.MeshStandardMaterial, { map, baseColor, finish }: SurfaceOptions) {
+function applySurface(material: THREE.MeshPhysicalMaterial, { map, baseColor, finish }: SurfaceOptions) {
   const preset = FINISHES[finish];
   const grain = preset.grain ? getGrainTextures(preset.grain) : null;
-  const before = `${!!material.map}|${!!material.bumpMap}`;
+  const before = `${!!material.map}|${!!material.bumpMap}|${material.clearcoat > 0}`;
   // Artwork shows its true colors; plain surfaces use the finish tone or the picked base color.
   material.map = map ?? grain?.color ?? null;
   material.bumpMap = grain?.bump ?? null;
@@ -99,24 +99,41 @@ function applySurface(material: THREE.MeshStandardMaterial, { map, baseColor, fi
   material.metalness = preset.metalness;
   // Reflections from the studio environment: coated stock catches light, kraft and board do not.
   material.envMapIntensity = ENV_REFLECTION[finish];
-  if (before !== `${!!material.map}|${!!material.bumpMap}`) material.needsUpdate = true;
+  applyCoat(material, finish);
+  if (before !== `${!!material.map}|${!!material.bumpMap}|${material.clearcoat > 0}`) material.needsUpdate = true;
 }
 
 /** How strongly each finish reflects the environment (see applySurface). */
 const ENV_REFLECTION: Record<FinishId, number> = { matte: 0.5, glossy: 1.3, kraft: 0.3, corrugated: 0.25, metallic: 1.8 };
 
+/** Clearcoat: a varnish layer on top of the print. Glossy stock is coated, board and kraft are not. */
+const COAT: Record<FinishId, { clearcoat: number; roughness: number }> = {
+  matte: { clearcoat: 0.25, roughness: 0.5 },
+  glossy: { clearcoat: 0.9, roughness: 0.08 },
+  kraft: { clearcoat: 0, roughness: 0.9 },
+  corrugated: { clearcoat: 0, roughness: 0.95 },
+  metallic: { clearcoat: 0.6, roughness: 0.14 },
+};
+
+function applyCoat(material: THREE.MeshPhysicalMaterial, finish: FinishId) {
+  const coat = COAT[finish];
+  material.clearcoat = coat.clearcoat;
+  material.clearcoatRoughness = coat.roughness;
+}
+
 /** Inside of an opened box: plain board in the finish's interior tone. */
-function applyInterior(material: THREE.MeshStandardMaterial, finish: FinishId) {
+function applyInterior(material: THREE.MeshPhysicalMaterial, finish: FinishId) {
   const preset = FINISHES[finish];
   const grain = preset.grain ? getGrainTextures(preset.grain) : null;
-  const before = `${!!material.map}|${!!material.bumpMap}`;
+  const before = `${!!material.map}|${!!material.bumpMap}|${material.clearcoat > 0}`;
   material.map = grain?.color ?? null;
   material.bumpMap = grain?.bump ?? null;
   material.bumpScale = 0.6;
   material.color.set(preset.interiorColor);
   material.roughness = 0.9;
   material.metalness = 0;
-  if (before !== `${!!material.map}|${!!material.bumpMap}`) material.needsUpdate = true;
+  material.clearcoat = 0;
+  if (before !== `${!!material.map}|${!!material.bumpMap}|${material.clearcoat > 0}`) material.needsUpdate = true;
 }
 
 export type TextureMap = Partial<Record<FaceKey, THREE.Texture>>;
@@ -495,7 +512,7 @@ function BottleMesh({
   const [bodyMaterial] = useMaterials(1);
   const labelMaterial = useDisposable(
     () =>
-      new THREE.MeshStandardMaterial({
+      new THREE.MeshPhysicalMaterial({
         polygonOffset: true,
         polygonOffsetFactor: -1,
         polygonOffsetUnits: -1,
@@ -503,15 +520,15 @@ function BottleMesh({
     [],
   );
   const capMaterial = useDisposable(
-    () => new THREE.MeshStandardMaterial({ color: '#1f2937', roughness: 0.35, metalness: 0.1 }),
+    () => new THREE.MeshPhysicalMaterial({ color: '#1f2937', roughness: 0.35, metalness: 0.1 }),
     [],
   );
   const collarMaterial = useDisposable(
-    () => new THREE.MeshStandardMaterial({ color: '#c8a96a', roughness: 0.25, metalness: 0.85 }),
+    () => new THREE.MeshPhysicalMaterial({ color: '#c8a96a', roughness: 0.25, metalness: 0.85 }),
     [],
   );
   const aluminiumMaterial = useDisposable(
-    () => new THREE.MeshStandardMaterial({ color: '#d5d9de', roughness: 0.3, metalness: 0.65 }),
+    () => new THREE.MeshPhysicalMaterial({ color: '#d5d9de', roughness: 0.3, metalness: 0.65 }),
     [],
   );
   // Clear glass: transparent rather than transmissive, so exports keep a transparent background.
