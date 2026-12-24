@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
+import FloorShadow, { type FloorShadowHandle } from './FloorShadow';
 import { floorCanvas, getBackdrop, renderBackdrop, type Backdrop } from '../lib/backdrops';
 
 /** Seamless studio paper: a floor that curves up into a wall behind the model (local −Z). */
@@ -50,13 +51,31 @@ function useBackgroundTexture(backdrop: Backdrop | null) {
   }, [scene, texture]);
 }
 
-export default function SceneBackdrop({ backdropId, bounds }: { backdropId: string | null; bounds: THREE.Box3 }) {
+/** Size of the podium for a model with these bounds. */
+export function podiumSize(bounds: THREE.Box3): { radius: number; height: number } {
+  const radius = Math.max(bounds.getBoundingSphere(new THREE.Sphere()).radius, 0.5);
+  const footprint = Math.max(bounds.max.x - bounds.min.x, bounds.max.z - bounds.min.z);
+  const diagonal = Math.hypot(bounds.max.x - bounds.min.x, bounds.max.z - bounds.min.z);
+  return { radius: Math.max(footprint * 0.62, diagonal * 0.59, radius * 0.75), height: radius * 0.32 };
+}
+
+export default function SceneBackdrop({
+  backdropId,
+  bounds,
+  shadowStrength,
+  onShadow,
+}: {
+  backdropId: string | null;
+  bounds: THREE.Box3;
+  /** 0 hides the podium's own shadow. */
+  shadowStrength: number;
+  onShadow: (handle: FloorShadowHandle) => () => void;
+}) {
   const backdrop = getBackdrop(backdropId);
   useBackgroundTexture(backdrop);
 
   const scene = useThree((s) => s.scene);
   const radius = Math.max(bounds.getBoundingSphere(new THREE.Sphere()).radius, 0.5);
-  const footprint = Math.max(bounds.max.x - bounds.min.x, bounds.max.z - bounds.min.z);
 
   useEffect(() => {
     if (!backdrop?.fog) return;
@@ -79,9 +98,14 @@ export default function SceneBackdrop({ backdropId, bounds }: { backdropId: stri
   const floorSize = radius * 40;
   if (floorTexture && backdrop?.floor) floorTexture.repeat.set(floorSize / backdrop.floor.tile, floorSize / backdrop.floor.tile);
 
-  const podiumH = radius * 0.32;
-  const podiumR = Math.max(footprint * 0.62, radius * 0.75);
+  const { radius: podiumR, height: podiumH } = useMemo(() => podiumSize(bounds), [bounds]);
+  const podiumRef = useRef<THREE.Group>(null);
   const floorY = (backdrop?.podium ? -podiumH : 0) - 0.004;
+
+  const podiumBounds = useMemo(
+    () => new THREE.Box3(new THREE.Vector3(-podiumR * 1.8, floorY, -podiumR * 1.85), new THREE.Vector3(podiumR * 1.57, floorY + podiumH * 3.2, podiumR)),
+    [podiumR, podiumH, floorY],
+  );
 
   // The sweep turns with the camera so the wall always sits behind the model.
   const sweepRef = useRef<THREE.Group>(null);
@@ -108,8 +132,11 @@ export default function SceneBackdrop({ backdropId, bounds }: { backdropId: stri
           <meshStandardMaterial map={floorTexture} roughness={backdrop.floor.roughness} metalness={0} />
         </mesh>
       )}
+      {backdrop.podium && shadowStrength > 0 && (
+        <FloorShadow target={podiumRef} bounds={podiumBounds} floorY={floorY} strength={shadowStrength} onReady={onShadow} />
+      )}
       {backdrop.podium && (
-        <>
+        <group ref={podiumRef}>
           <mesh position={[0, -podiumH / 2, 0]}>
             <cylinderGeometry args={[podiumR, podiumR, podiumH, 96]} />
             <meshStandardMaterial color={backdrop.podium.colors[0]} roughness={0.85} />
@@ -122,7 +149,7 @@ export default function SceneBackdrop({ backdropId, bounds }: { backdropId: stri
             <sphereGeometry args={[podiumR * 0.32, 48, 32]} />
             <meshStandardMaterial color={backdrop.podium.colors[1]} roughness={0.6} />
           </mesh>
-        </>
+        </group>
       )}
       {sweep && (
         <group ref={sweepRef}>

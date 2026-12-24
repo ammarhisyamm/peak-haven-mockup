@@ -40,7 +40,7 @@ export const DEFAULT_SETTINGS: ViewSettings = {
   environment: 'softbox',
   lightIntensity: 1,
   shadows: true,
-  shadowOpacity: 0.5,
+  shadowOpacity: 0.8,
   autoRotate: false,
   exportEdge: 3840,
   exportFormat: 'png',

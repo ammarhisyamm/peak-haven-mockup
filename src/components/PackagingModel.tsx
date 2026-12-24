@@ -18,6 +18,7 @@ import {
 } from '../constants/presets';
 import { buildDieline, sliceDielineTexture } from '../lib/dieline';
 import { applyCoat, makeGlass } from '../lib/materials';
+import { vialGeometries } from '../lib/vialGeometry';
 import { WALL_SLOTS, flapGeometry, lidGeometry, wallsGeometry } from '../lib/boxGeometry';
 import { getFluteTexture, getGrainTextures } from '../lib/paperTexture';
 import { FULL_WRAP, bottleParts, labelBand, labelFit } from '../lib/shapes';
@@ -306,6 +307,17 @@ function useEasedOpen(openRef: MutableRefObject<number>, apply: (open: number) =
 }
 
 /**
+ * Angle of the tuck flap from hanging straight down (positive is outwards). While its end is still below
+ * the top of the front wall it slides up along the inside of that wall; once clear it springs outwards.
+ */
+function tuckAngle(lid: number, spring: number, lidDepth: number, flapLength: number): number {
+  const sliding = Math.asin(Math.min((lidDepth * (1 - Math.cos(lid))) / flapLength, 1));
+  const clearance = lidDepth * Math.sin(lid) - flapLength * Math.cos(sliding);
+  const free = lid >= Math.PI / 2 ? 1 : THREE.MathUtils.smoothstep(clearance / flapLength, 0, 0.5);
+  return THREE.MathUtils.lerp(Math.min(sliding, lid + spring), lid + spring, free);
+}
+
+/**
  * Openable carton: four walls folded as one tube, a bottom, and a lid hinged at the back edge with a tuck
  * flap at its front. Cartons also have dust flaps under the lid; corrugated mailers have side ears on it.
  * Outer faces carry the artwork; insides and cut edges use the finish's plain board.
@@ -327,6 +339,8 @@ function PanelBox({
   const [w, h, d] = size;
   const t = thickness;
   const flapH = corrugated ? h - 2.5 * t : Math.min(d * 0.35, h * 0.4);
+  // The ears swing up with the lid, so they reach no further forward than fits behind the front wall.
+  const earFront = Math.min(d * 0.9, Math.sqrt(Math.max((d - 2 * t) ** 2 - flapH ** 2, (d * 0.3) ** 2)));
   const dustL = Math.min(w * 0.46, d * 0.6, h * 0.8);
 
   const geometries = useDisposable(() => {
@@ -337,10 +351,10 @@ function PanelBox({
       lid: lidGeometry(w, d, t),
       flap: flapGeometry(w - 2.6 * t, flapH, t, corrugated ? t * 2 : flapH * 0.35, corrugated ? t : 0),
       dust: flapGeometry(d - 2.6 * t, dustL, t, dustL * 0.25, d * 0.04),
-      ear: flapGeometry(d * 0.8, flapH, t, flapH * 0.6, t),
+      ear: flapGeometry(earFront - d * 0.1, flapH, t, flapH * 0.6, t),
     };
     return { ...g, dispose: () => Object.values(g).forEach((x) => x.dispose()) };
-  }, [w, h, d, t, flapH, dustL, corrugated]);
+  }, [w, h, d, t, flapH, dustL, earFront, corrugated]);
 
   const faceMaterials = useMaterials(BOX_FACE_ORDER.length);
   const [interior, edge] = useMaterials(2);
@@ -379,9 +393,11 @@ function PanelBox({
   const dustRefs = [useRef<THREE.Group>(null), useRef<THREE.Group>(null)];
   useEasedOpen(openRef, (open) => {
     // The lid leads and the dust flaps follow, as when a carton is opened by hand.
-    if (lidRef.current) lidRef.current.rotation.x = -open * LID_OPEN_ANGLE;
-    if (flapRef.current) flapRef.current.rotation.x = -open * Math.PI * (corrugated ? 0.16 : 0.3);
-    const dust = THREE.MathUtils.smoothstep(open, 0.35, 1);
+    const lid = open * LID_OPEN_ANGLE;
+    if (lidRef.current) lidRef.current.rotation.x = -lid;
+    if (flapRef.current) flapRef.current.rotation.x = lid - tuckAngle(lid, open * Math.PI * (corrugated ? 0.16 : 0.3), d - 1.15 * t, flapH);
+    // They lie under the lid, so they can only spring up once it stands clear of them.
+    const dust = THREE.MathUtils.smoothstep(open, 0.76, 1);
     dustRefs.forEach((ref, i) => {
       if (ref.current) ref.current.rotation.z = (i ? 1 : -1) * (Math.PI / 2 + dust * Math.PI * 0.68);
     });
@@ -411,7 +427,7 @@ function PanelBox({
               key={side}
               geometry={geometries.ear}
               material={interior}
-              position={[side * (w / 2 - 1.15 * t), 0, d / 2]}
+              position={[side * (w / 2 - 1.15 * t), 0, (earFront + d * 0.1) / 2]}
               rotation={[0, (side * Math.PI) / 2, 0]}
             />
           ))}
@@ -459,7 +475,7 @@ function createBodyGeometry(radius: number, height: number, neckRadius: number, 
   return new THREE.LatheGeometry(pts, 96, Math.PI, Math.PI * 2);
 }
 
-type CapAccent = 'cap' | 'collar' | 'glass' | 'metal';
+type CapAccent = 'cap' | 'collar' | 'glass' | 'liquid' | 'metal' | 'plastic' | 'rubber';
 
 /**
  * Bottles, jars and vials: lathe body + cap, with artwork wrapped around the front of the body.
@@ -531,25 +547,12 @@ function BottleMesh({
         accent: 'cap',
       });
     } else if (kind === 'vial') {
-      // Short glass neck, then an aluminium crimp cap with a slightly recessed top.
-      const neckH = capHeight * 0.3;
-      const crimpH = capHeight - neckH;
-      const capR = r * 0.78;
-      parts.push({
-        geometry: new THREE.CylinderGeometry(neckRadius, neckRadius, neckH, 64),
-        y: bodyHeight + neckH / 2,
-        accent: 'glass',
-      });
-      parts.push({
-        geometry: new THREE.CylinderGeometry(capR, capR, crimpH * 0.97, 96),
-        y: bodyHeight + neckH + (crimpH * 0.97) / 2,
-        accent: 'metal',
-      });
-      parts.push({
-        geometry: new THREE.CylinderGeometry(capR * 0.9, capR * 0.9, crimpH * 0.03, 96),
-        y: bodyHeight + neckH + crimpH * 0.97 + (crimpH * 0.03) / 2,
-        accent: 'metal',
-      });
+      const vial = vialGeometries({ r, height: H, bodyHeight, neckRadius, shoulder });
+      parts.push({ geometry: vial.liquid, y: 0, accent: 'liquid' });
+      parts.push({ geometry: vial.glass, y: 0, accent: 'glass' });
+      parts.push({ geometry: vial.stopper, y: 0, accent: 'rubber' });
+      parts.push({ geometry: vial.crimp, y: 0, accent: 'metal' });
+      parts.push({ geometry: vial.disc, y: 0, accent: 'plastic' });
     } else {
       const lidR = r * 1.03;
       parts.push({
@@ -562,7 +565,7 @@ function BottleMesh({
       parts,
       dispose: () => parts.forEach((p) => p.geometry.dispose()),
     };
-  }, [kind, r, capHeight, bodyHeight, neckRadius]);
+  }, [kind, r, H, capHeight, bodyHeight, neckRadius, shoulder]);
 
   const [bodyMaterial] = useMaterials(1);
   const labelMaterial = useDisposable(
@@ -587,17 +590,17 @@ function BottleMesh({
     [],
   );
   const glassMaterial = useDisposable(() => makeGlass('#f4f9fc', 0.07), []);
-  const liquidMaterial = useDisposable(() => makeGlass('#dcecf7', 0.2, 0.15), []);
-  const liquidHeight = bodyHeight * 0.62;
-  const liquidGeometry = useDisposable(
-    () => new THREE.CylinderGeometry(r * 0.9, r * 0.9, liquidHeight, 64),
-    [r, liquidHeight],
-  );
+  const liquidMaterial = useDisposable(() => makeGlass('#b4d3e6', 0.26, 0.35), []);
+  const plasticMaterial = useDisposable(() => new THREE.MeshPhysicalMaterial({ color: '#e6e8eb', roughness: 0.42 }), []);
+  const rubberMaterial = useDisposable(() => new THREE.MeshPhysicalMaterial({ color: '#8d9299', roughness: 0.75 }), []);
   const accentMaterials: Record<CapAccent, THREE.Material> = {
     cap: capMaterial,
     collar: collarMaterial,
     glass: glassMaterial,
+    liquid: liquidMaterial,
     metal: aluminiumMaterial,
+    plastic: plasticMaterial,
+    rubber: rubberMaterial,
   };
 
   useEffect(() => {
@@ -610,15 +613,7 @@ function BottleMesh({
 
   return (
     <group>
-      {isVial && (
-        <mesh
-          geometry={liquidGeometry}
-          material={liquidMaterial}
-          position={[0, band.straightBottom + liquidHeight / 2, 0]}
-          renderOrder={1}
-        />
-      )}
-      <mesh geometry={bodyGeometry} material={isVial ? glassMaterial : bodyMaterial} renderOrder={2} />
+      {!isVial && <mesh geometry={bodyGeometry} material={bodyMaterial} />}
       {showLabel && (
         <mesh
           geometry={labelGeometry}
@@ -633,7 +628,7 @@ function BottleMesh({
           geometry={part.geometry}
           material={accentMaterials[part.accent]}
           position={[0, part.y, 0]}
-          renderOrder={part.accent === 'glass' ? 2 : 0}
+          renderOrder={part.accent === 'glass' ? 2 : part.accent === 'liquid' ? 1 : 0}
         />
       ))}
     </group>

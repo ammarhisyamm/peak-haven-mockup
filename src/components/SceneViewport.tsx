@@ -3,6 +3,7 @@ import {
   Component,
   Suspense,
   forwardRef,
+  useCallback,
   useEffect,
   useImperativeHandle,
   useMemo,
@@ -11,10 +12,12 @@ import {
   type MutableRefObject,
 } from 'react';
 import { Canvas, useFrame, useThree, type RootState } from '@react-three/fiber';
-import { ContactShadows, Environment, OrbitControls } from '@react-three/drei';
+import { Environment, OrbitControls } from '@react-three/drei';
 import * as THREE from 'three';
 import PackagingModel, { getModelLayout, usePrintTextures, useSceneTextures } from './PackagingModel';
-import SceneBackdrop from './SceneBackdrop';
+import FloorShadow, { KEY_LIGHT, type FloorShadowHandle } from './FloorShadow';
+import SceneBackdrop, { podiumSize } from './SceneBackdrop';
+import { getBackdrop } from '../lib/backdrops';
 import StudioEnvironment from './StudioEnvironment';
 import { getLayout, placeInstances, type LayoutId } from '../constants/layouts';
 import { canOpen, type ArtworkMap, type FinishId, type PackagingPreset } from '../constants/presets';
@@ -168,6 +171,9 @@ interface SceneContentProps {
   color: ColorAdjust;
   placement: Placement;
   settings: ViewSettings;
+  /** Space the model takes, including a raised lid. */
+  bounds: THREE.Box3;
+  onShadow: (handle: FloorShadowHandle) => () => void;
 }
 
 /** Packaging instances for the active layout, plus the turntable / open-close animation driver. */
@@ -183,6 +189,8 @@ function SceneContent({
   color,
   placement,
   settings,
+  bounds,
+  onShadow,
 }: SceneContentProps) {
   // Loaded once and shared by every instance in the layout.
   const loadedTextures = useSceneTextures(artwork, preset, placement.dieline);
@@ -210,9 +218,17 @@ function SceneContent({
     }
   });
 
-  const { bounds } = placed;
-  const footprint = Math.max(bounds.max.x - bounds.min.x, bounds.max.z - bounds.min.z);
-  const height = bounds.max.y - bounds.min.y;
+  // Solid parts shade each other; clear and printed-on-clear parts only receive.
+  useFrame(() => {
+    rootRef.current?.traverse((o) => {
+      const mesh = o as THREE.Mesh;
+      if (!mesh.isMesh) return;
+      const solid = [mesh.material].flat().every((m) => !m.transparent);
+      mesh.castShadow = solid;
+      mesh.receiveShadow = solid;
+    });
+  });
+  const podium = getBackdrop(settings.backdrop)?.podium;
 
   return (
     <>
@@ -232,18 +248,38 @@ function SceneContent({
         ))}
       </group>
       {settings.shadows && (
-        <ContactShadows
-          key={`${preset.id}:${layoutId}`}
-          // Sits just below the floor: a base face exactly on the shadow camera's near plane would be clipped.
-          position={[0, -0.002, 0]}
-          scale={Math.max(footprint * 1.8, 3)}
-          far={Math.max(height, 1)}
-          blur={2.4}
-          opacity={settings.shadowOpacity}
-          resolution={1024}
+        <FloorShadow
+          target={rootRef}
+          bounds={bounds}
+          strength={settings.shadowOpacity}
+          clipRadius={podium ? podiumSize(bounds).radius : undefined}
+          onReady={onShadow}
         />
       )}
     </>
+  );
+}
+
+/** The softbox beside the camera. Its shadow falls the same way as the one on the floor. */
+function KeyLight({ bounds, intensity, shadows }: { bounds: THREE.Box3; intensity: number; shadows: boolean }) {
+  const ref = useRef<THREE.DirectionalLight>(null);
+  useEffect(() => {
+    const light = ref.current;
+    if (!light) return;
+    const { center, radius } = bounds.getBoundingSphere(new THREE.Sphere());
+    light.target.position.copy(center);
+    light.target.updateMatrixWorld();
+    light.position.copy(center).addScaledVector(KEY_LIGHT, radius * 3);
+    const cam = light.shadow.camera;
+    cam.left = cam.bottom = -radius * 1.1;
+    cam.right = cam.top = radius * 1.1;
+    cam.near = radius;
+    cam.far = radius * 5;
+    cam.updateProjectionMatrix();
+    light.shadow.normalBias = radius * 0.006;
+  }, [bounds]);
+  return (
+    <directionalLight ref={ref} intensity={intensity} castShadow={shadows} shadow-mapSize={[512, 512]} shadow-radius={8} shadow-blurSamples={16} shadow-bias={-0.0006} />
   );
 }
 
@@ -292,6 +328,11 @@ const SceneViewport = forwardRef<SceneViewportHandle, SceneViewportProps>(functi
   const stateRef = useRef<RootState | null>(null);
   const openRef = useRef(open);
   const animationRef = useRef<Animation | null>(null);
+  const floorShadows = useRef(new Set<FloorShadowHandle>());
+  const onShadow = useCallback((handle: FloorShadowHandle) => {
+    floorShadows.current.add(handle);
+    return () => void floorShadows.current.delete(handle);
+  }, []);
   const [view, setViewState] = useState<{ dir: Vec3 | null; nonce: number }>({ dir: null, nonce: 0 });
 
   // The lid follows the editor value unless an open/close video is playing.
@@ -354,6 +395,7 @@ const SceneViewport = forwardRef<SceneViewportHandle, SceneViewportProps>(functi
           const maxEdge = Math.min(gl.capabilities.maxTextureSize, 8192);
           const ratio = Math.min(longEdgePx, maxEdge) / Math.max(size.x, size.y, 1);
           const restore = suspendOffset(camera);
+          floorShadows.current.forEach((shadow) => shadow.finish());
           try {
             gl.setPixelRatio(ratio);
             gl.render(scene, camera);
@@ -428,6 +470,7 @@ const SceneViewport = forwardRef<SceneViewportHandle, SceneViewportProps>(functi
   return (
     <Canvas
       dpr={[1, 2]}
+      shadows="variance"
       camera={{ fov: FOV, near: 0.01, far: 300, position: initial.position.toArray() }}
       // Neutral tone mapping keeps artwork colors true; the default filmic curve shifts and washes them out.
       gl={{ preserveDrawingBuffer: true, alpha: true, antialias: true, toneMapping: THREE.NeutralToneMapping }}
@@ -441,7 +484,9 @@ const SceneViewport = forwardRef<SceneViewportHandle, SceneViewportProps>(functi
 
       {/* Studio lighting rig */}
       <ambientLight intensity={0.25 * intensity} />
-      <directionalLight position={[3, 4, 6]} intensity={1.1 * intensity} />
+      <KeyLight bounds={bounds} intensity={0.8 * intensity} shadows={settings.shadows} />
+      {/* Soft fill from the camera side, so the printed front stays bright. */}
+      <directionalLight position={[1, 1.5, 6]} intensity={0.4 * intensity} />
       <directionalLight position={[-4, 2.5, -2]} intensity={0.4 * intensity} />
 
       {settings.environment === 'softbox' ? (
@@ -455,7 +500,12 @@ const SceneViewport = forwardRef<SceneViewportHandle, SceneViewportProps>(functi
         </SilentBoundary>
       )}
 
-      <SceneBackdrop backdropId={settings.backdrop} bounds={bounds} />
+      <SceneBackdrop
+        backdropId={settings.backdrop}
+        bounds={bounds}
+        shadowStrength={settings.shadows ? settings.shadowOpacity : 0}
+        onShadow={onShadow}
+      />
 
       <SceneContent
         preset={preset}
@@ -469,6 +519,8 @@ const SceneViewport = forwardRef<SceneViewportHandle, SceneViewportProps>(functi
         color={color}
         placement={placement}
         settings={settings}
+        bounds={bounds}
+        onShadow={onShadow}
       />
 
       <OrbitControls
