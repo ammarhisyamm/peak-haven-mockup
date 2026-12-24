@@ -17,6 +17,8 @@ import {
   Rotate3d,
   Sun,
   Redo2,
+  PackageCheck,
+  PackageOpen,
   Ruler,
   Undo2,
   Video,
@@ -41,6 +43,7 @@ import { buildDieline, dielineSvg } from './lib/dieline';
 import { saveProject, toStoredProject, type StoredProject } from './lib/projects';
 import { useEditor, type EditorDoc } from './state/editor';
 import { DEFAULT_SETTINGS, type ViewSettings } from './state/settings';
+import { NEUTRAL_COLOR } from './lib/colorAdjust';
 import { useTheme } from './state/theme';
 import { Badge } from './components/reui/badge';
 import { Button } from './components/ui/button';
@@ -201,6 +204,11 @@ export default function App() {
     [preset],
   );
   const downloadDieline = useCallback(() => downloadBlob(dielineBlob(), `${preset.id}-dieline.svg`), [dielineBlob, preset.id]);
+  const toggleOpen = useCallback(
+    () => update({ open: doc.open > 0.5 ? 0 : 1 }, 'open'),
+    [doc.open, update],
+  );
+
   const showDieline = () => setDielineUrl(URL.createObjectURL(dielineBlob()));
   const closeDieline = () => {
     if (dielineUrl) URL.revokeObjectURL(dielineUrl);
@@ -253,6 +261,8 @@ export default function App() {
           onDownloadDieline={downloadDieline}
           labelShift={doc.labelShift ?? 0}
           onLabelShift={(labelShift) => update({ labelShift }, 'labelShift')}
+          color={doc.color ?? NEUTRAL_COLOR}
+          onColor={(color) => update({ color }, 'color')}
         />
       );
       break;
@@ -344,6 +354,11 @@ export default function App() {
         <div className="flex min-h-0 flex-1 flex-col md:flex-row">
           {/* Stage */}
           <main
+            onDoubleClick={(e) => {
+              // Double-click on the stage opens or closes the lid. Ignore clicks on the floating tools.
+              if (!openable || (e.target as HTMLElement).closest('button, input, [role=slider]')) return;
+              toggleOpen();
+            }}
             className="relative min-h-[50vh] flex-1 overflow-hidden bg-[radial-gradient(ellipse_at_50%_40%,var(--stage-a)_0%,var(--stage-b)_55%,var(--stage-c)_100%)]"
             style={settings.transparentBg ? undefined : { background: settings.bgColor }}
           >
@@ -361,6 +376,7 @@ export default function App() {
                 layoutId={doc.layoutId}
                 open={doc.open}
                 labelShift={doc.labelShift ?? 0}
+                color={doc.color ?? NEUTRAL_COLOR}
                 settings={settings}
                 panMode={panMode}
                 viewOffsetPx={0}
@@ -384,6 +400,14 @@ export default function App() {
               <ToolButton label="Zoom out" onClick={() => viewportRef.current?.zoom(1.2)} icon={Minus} side="right" />
               <ToolButton label="Fit to view" onClick={() => viewportRef.current?.resetView()} icon={Focus} side="right" />
               <Separator className="my-0.5 w-6" />
+              {openable && (
+                <ToolButton
+                  label={doc.open > 0.5 ? 'Close box' : 'Open box'}
+                  onClick={toggleOpen}
+                  icon={doc.open > 0.5 ? PackageOpen : PackageCheck}
+                  side="right"
+                />
+              )}
               <ToolButton label="View dieline" onClick={showDieline} icon={Ruler} side="right" />
             </div>
 

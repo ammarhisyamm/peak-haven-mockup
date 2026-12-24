@@ -19,6 +19,8 @@ import { Input } from '../ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui/select';
 import { Separator } from '../ui/separator';
 import { Slider } from '../ui/slider';
+import ColorControls from './ColorControls';
+import { type ColorAdjust } from '../../lib/colorAdjust';
 
 const HEX_COLOR = /^#[0-9a-f]{6}$/i;
 
@@ -43,6 +45,8 @@ export default function EditPanel({
   onDownloadDieline,
   labelShift,
   onLabelShift,
+  color,
+  onColor,
 }: {
   preset: PackagingPreset;
   basePreset: PackagingPreset;
@@ -59,6 +63,8 @@ export default function EditPanel({
   onDownloadDieline: () => void;
   labelShift: number;
   onLabelShift: (degrees: number) => void;
+  color: ColorAdjust;
+  onColor: (next: ColorAdjust) => void;
 }) {
   const [sizeOpen, setSizeOpen] = useState(false);
   const [facesOpen, setFacesOpen] = useState(false);
@@ -209,6 +215,8 @@ export default function EditPanel({
           </div>
         </Field>
       </div>
+
+      <ColorControls value={color} onChange={onColor} />
 
       <SectionLabel>Model</SectionLabel>
       <p className="flex items-center gap-1.5 text-sm text-muted-foreground">

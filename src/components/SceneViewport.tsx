@@ -17,6 +17,8 @@ import SceneBackdrop from './SceneBackdrop';
 import { getLayout, placeInstances, type LayoutId } from '../constants/layouts';
 import { canOpen, type ArtworkMap, type FinishId, type PackagingPreset } from '../constants/presets';
 import type { ViewSettings } from '../state/settings';
+import { type ColorAdjust } from '../lib/colorAdjust';
+import { useAdjustedTextures } from '../lib/useAdjustedTextures';
 
 export type ViewName = 'front' | 'angle' | 'side' | 'top';
 export type VideoMode = 'turntable' | 'open-close';
@@ -156,6 +158,7 @@ interface SceneContentProps {
   openRef: MutableRefObject<number>;
   animationRef: MutableRefObject<Animation | null>;
   labelShift: number;
+  color: ColorAdjust;
   settings: ViewSettings;
 }
 
@@ -169,10 +172,12 @@ function SceneContent({
   openRef,
   animationRef,
   labelShift,
+  color,
   settings,
 }: SceneContentProps) {
   // Loaded once and shared by every instance in the layout.
-  const textures = useSceneTextures(artwork, preset);
+  const loadedTextures = useSceneTextures(artwork, preset);
+  const textures = useAdjustedTextures(loadedTextures, color);
   const layout = useMemo(() => getModelLayout(preset), [preset]);
   const placed = useMemo(() => placeInstances(getLayout(layoutId), layout.size), [layoutId, layout.size]);
   const rootRef = useRef<THREE.Group>(null);
@@ -261,6 +266,7 @@ export interface SceneViewportProps {
   open: number;
   /** Bottle label rotation around the body, in degrees. */
   labelShift: number;
+  color: ColorAdjust;
   settings: ViewSettings;
   panMode: boolean;
   /** Horizontal shift (px) of the image so the model centers beside floating panels. */
@@ -268,7 +274,7 @@ export interface SceneViewportProps {
 }
 
 const SceneViewport = forwardRef<SceneViewportHandle, SceneViewportProps>(function SceneViewport(
-  { preset, artwork, finish, baseColor, layoutId, open, labelShift, settings, panMode, viewOffsetPx },
+  { preset, artwork, finish, baseColor, layoutId, open, labelShift, color, settings, panMode, viewOffsetPx },
   ref,
 ) {
   const stateRef = useRef<RootState | null>(null);
@@ -438,6 +444,7 @@ const SceneViewport = forwardRef<SceneViewportHandle, SceneViewportProps>(functi
         openRef={openRef}
         animationRef={animationRef}
         labelShift={labelShift}
+        color={color}
         settings={settings}
       />
 
