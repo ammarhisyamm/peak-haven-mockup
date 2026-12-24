@@ -78,6 +78,7 @@ export type ObjectKind = LatheKind | GarmentKind | CompositeKind;
 /** Named materials the builders can use. */
 export type MatName =
   | 'body'
+  | 'trim'
   | 'art'
   | 'artBack'
   | 'interior'

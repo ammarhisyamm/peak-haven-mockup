@@ -254,6 +254,7 @@ function buildLathe(kind: LatheKind, w: number, h: number, ctx: BuildContext): M
 }
 
 function buildGarment(kind: GarmentKind, w: number, h: number, d: number, ctx: BuildContext): MeshDesc[] {
+  // A thicker rounded rim reads as sewn fabric rather than a cut-out slab.
   const b = Math.min(d * 0.45, w * 0.03);
   const pts = GARMENT_SHAPES[kind];
   const shape = new THREE.Shape(pts.map(([x, y]) => new THREE.Vector2(x * (w - 2 * b), b + y * (h - 2 * b))));
@@ -266,28 +267,57 @@ function buildGarment(kind: GarmentKind, w: number, h: number, d: number, ctx: B
   });
   g.translate(0, 0, -(d - 2 * b) / 2);
   const out: MeshDesc[] = [{ geometry: g, mat: 'body' }];
+  const front = d / 2;
+  const trimThick = Math.max(d * 0.14, 0.6);
+
+  // Hem band: a darker strip of rib knit across the bottom of tops and trousers.
+  if (kind === 't-shirt' || kind === 'polo' || kind === 'hoodie' || kind === 'tank-top') {
+    const hemW = pts.filter(([, y]) => y < 0.01).reduce((m, [x]) => Math.max(m, Math.abs(x)), 0) * w * 2 + d * 0.02;
+    out.push({ geometry: box(hemW, h * 0.035, d + trimThick * 0.6), mat: 'trim', position: [0, h * 0.0175, 0] });
+  }
+  // Waistband and ankle cuffs on sweatpants and shorts.
+  if (kind === 'sweatpants' || kind === 'shorts') {
+    const top = kind === 'sweatpants' ? 0.955 : 0.93;
+    out.push({ geometry: box(w * 0.72, h * 0.06, d + trimThick * 0.4), mat: 'trim', position: [0, top * h, 0] });
+    if (kind === 'sweatpants') {
+      for (const x of [-0.2, 0.2]) {
+        out.push({ geometry: box(w * 0.3, h * 0.035, d + trimThick * 0.6), mat: 'trim', position: [x * w, h * 0.0175, 0] });
+      }
+    }
+  }
+  // Sleeve hems on t-shirts and polos.
+  if (kind === 't-shirt' || kind === 'polo') {
+    for (const s of [-1, 1]) {
+      out.push({ geometry: box(w * 0.19, h * 0.025, d + trimThick * 0.6), mat: 'trim', position: [s * w * 0.45, h * 0.68, 0], rotation: [0, 0, s * 1.0] });
+    }
+  }
 
   const print = GARMENT_PRINT[kind];
   if (ctx.frontAspect !== null) {
     const [pw, ph] = fit(print.w * w, print.h * h, ctx.frontAspect);
-    out.push({ geometry: artPlane(pw, ph), mat: 'art', position: [print.x * w, print.y * h, d / 2 + EPS] });
+    out.push({ geometry: artPlane(pw, ph), mat: 'art', position: [print.x * w, print.y * h, front + EPS] });
   }
   if (ctx.backAspect !== null && kind !== 'apron') {
     const [pw, ph] = fit(0.46 * w, 0.4 * h, ctx.backAspect);
-    out.push({ geometry: artPlane(pw, ph), mat: 'artBack', position: [0, (kind === 'sweatpants' || kind === 'shorts' ? 0.8 : 0.6) * h, -d / 2 - EPS], rotation: [0, Math.PI, 0] });
+    out.push({ geometry: artPlane(pw, ph), mat: 'artBack', position: [0, (kind === 'sweatpants' || kind === 'shorts' ? 0.8 : 0.6) * h, -front - EPS], rotation: [0, Math.PI, 0] });
   }
 
   if (kind === 'hoodie') {
+    // Kangaroo pocket: a raised panel with a stitched edge.
     const pocket = new THREE.Shape([
       new THREE.Vector2(-0.2 * w, 0.12 * h),
       new THREE.Vector2(0.2 * w, 0.12 * h),
       new THREE.Vector2(0.15 * w, 0.32 * h),
       new THREE.Vector2(-0.15 * w, 0.32 * h),
     ]);
-    const pg = new THREE.ExtrudeGeometry(pocket, { depth: d * 0.08, bevelEnabled: false });
-    out.push({ geometry: pg, mat: 'body', position: [0, 0, d / 2 - d * 0.02] });
+    const pg = new THREE.ExtrudeGeometry(pocket, { depth: d * 0.1, bevelEnabled: true, bevelThickness: d * 0.03, bevelSize: d * 0.03, bevelSegments: 3 });
+    out.push({ geometry: pg, mat: 'body', position: [0, 0, front - d * 0.06] });
     for (const x of [-0.05, 0.05]) {
-      out.push({ geometry: cyl(w * 0.006, w * 0.006, h * 0.2, 8), mat: 'white', position: [x * w, 0.8 * h, d / 2 + w * 0.006] });
+      out.push({ geometry: cyl(w * 0.006, w * 0.006, h * 0.2, 8), mat: 'white', position: [x * w, 0.8 * h, front + w * 0.006] });
+    }
+    // Cuffs.
+    for (const s of [-1, 1]) {
+      out.push({ geometry: box(w * 0.1, h * 0.03, d + trimThick * 0.6), mat: 'trim', position: [s * w * 0.45, h * 0.12, 0] });
     }
   }
   if (kind === 'polo') {
@@ -297,19 +327,20 @@ function buildGarment(kind: GarmentKind, w: number, h: number, d: number, ctx: B
         new THREE.Vector2(s * 0.16 * w, 1.0 * h - b),
         new THREE.Vector2(s * 0.13 * w, 0.88 * h),
       ]);
-      out.push({ geometry: new THREE.ExtrudeGeometry(collar, { depth: d * 0.06, bevelEnabled: false }), mat: 'body', position: [0, 0, d / 2] });
+      out.push({ geometry: new THREE.ExtrudeGeometry(collar, { depth: d * 0.06, bevelEnabled: true, bevelThickness: d * 0.02, bevelSize: d * 0.02, bevelSegments: 2 }), mat: 'body', position: [0, 0, front] });
     }
-    out.push({ geometry: box(w * 0.05, h * 0.16, d * 0.04), mat: 'body', position: [0, 0.86 * h, d / 2 + d * 0.02] });
+    // Placket with a three-button opening.
+    out.push({ geometry: box(w * 0.05, h * 0.16, d * 0.04), mat: 'body', position: [0, 0.86 * h, front + d * 0.02] });
     for (const y of [0.9, 0.84]) {
-      out.push({ geometry: cyl(w * 0.009, w * 0.009, d * 0.06, 12), mat: 'white', position: [0, y * h, d / 2 + d * 0.05], rotation: [Math.PI / 2, 0, 0] });
+      out.push({ geometry: cyl(w * 0.009, w * 0.009, d * 0.06, 12), mat: 'white', position: [0, y * h, front + d * 0.05], rotation: [Math.PI / 2, 0, 0] });
     }
   }
   if (kind === 'apron') {
     out.push({ geometry: new THREE.TorusGeometry(w * 0.2, w * 0.008, 8, 32, Math.PI), mat: 'body', position: [0, h * 0.99, 0] });
     for (const s of [-1, 1]) {
-      out.push({ geometry: box(w * 0.3, h * 0.02, d * 0.3), mat: 'body', position: [s * w * 0.52, h * 0.61, 0], rotation: [0, 0, s * -0.6] });
+      out.push({ geometry: box(w * 0.3, h * 0.02, d * 0.3), mat: 'body', position: [s * w * 0.46, h * 0.61, 0], rotation: [0, 0, s * -0.6] });
     }
-    out.push({ geometry: box(w * 0.5, h * 0.16, d * 0.2), mat: 'body', position: [0, h * 0.2, d / 2 + d * 0.1] });
+    out.push({ geometry: box(w * 0.5, h * 0.16, d * 0.2), mat: 'body', position: [0, h * 0.2, front + d * 0.1] });
   }
   return out;
 }
@@ -902,6 +933,7 @@ function makeMaterials(): Materials {
     });
   return {
     body: std({ side: THREE.DoubleSide }),
+    trim: std({ side: THREE.DoubleSide }),
     art: std({ side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }),
     artBack: std({ side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }),
     interior: std({ color: '#ece9e2', roughness: 0.9, side: THREE.DoubleSide }),
@@ -972,6 +1004,7 @@ export function ObjectMesh({
 
   useEffect(() => {
     setSurface(materials.body, null, baseColor, finish, fabric);
+    setSurface(materials.trim, null, new THREE.Color(baseColor).multiplyScalar(0.8).getStyle(), finish, fabric);
     setSurface(materials.art, front ?? null, baseColor, finish, fabric);
     setSurface(materials.artBack, back ?? null, baseColor, finish, fabric);
     materials.liquid.color.set(baseColor);
