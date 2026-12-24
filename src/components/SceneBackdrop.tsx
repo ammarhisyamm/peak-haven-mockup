@@ -101,6 +101,8 @@ function StudioSetView({ id, set, bounds, productRef, shadowStrength, brightness
     const floor = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
     const spot = new THREE.Vector3();
     const movable = built.pieces.filter((m) => m.userData.movable);
+    // On a phone an arch fills much of the picture; a finger there means to turn the view.
+    const small = movable.filter((m) => !m.userData.large);
 
     const aim = (e: PointerEvent) => {
       const box = el.getBoundingClientRect();
@@ -110,7 +112,7 @@ function StudioSetView({ id, set, bounds, productRef, shadowStrength, brightness
     /** The prop under the pointer, unless the product or podium is in front of it. */
     const pick = (e: PointerEvent) => {
       aim(e);
-      const hit = ray.intersectObjects(movable, false)[0];
+      const hit = ray.intersectObjects(e.pointerType === 'touch' ? small : movable, false)[0];
       if (!hit) return null;
       const blockers = [productRef.current, built.podium].filter((o) => o !== null);
       const blocked = ray.intersectObjects(blockers, true)[0];

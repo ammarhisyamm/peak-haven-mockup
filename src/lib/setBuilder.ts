@@ -639,7 +639,7 @@ export function buildSet(set: StudioSet, bounds: THREE.Box3): BuiltSet {
       mesh.position.set(Math.sin(a) * distance, 0, -Math.cos(a) * distance);
       mesh.rotation.y = piece.turn ?? -a * 0.35 + ((piece.seed ?? 0) % 7) * 0.08;
     }
-    mesh.userData = { index: i, home: mesh.position.clone(), reach: piece.size * unit, movable: piece.shape !== 'curtain', noFloorShadow: piece.shape === 'curtain' };
+    mesh.userData = { index: i, home: mesh.position.clone(), reach: piece.size * unit, movable: piece.shape !== 'curtain', large: isBackPiece(piece), noFloorShadow: piece.shape === 'curtain' };
     group.add(mesh);
     return mesh;
   });
