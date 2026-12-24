@@ -16,6 +16,7 @@ import {
 } from '../lib/objectSpecs';
 import { mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { TextureMap } from './PackagingModel';
+import { TeeModel } from './TeeModel';
 
 /**
  * Generic object models: every shape is built by a pure function into a list of meshes
@@ -1186,6 +1187,11 @@ export function ObjectMesh({
     materials.liquid.color.set(baseColor);
     materials.wax.color.set(baseColor);
   }, [materials, front, back, baseColor, finish, fabric]);
+
+  // T-shirts use the CC0 model; everything else is generated here.
+  if ((kind as string) === 't-shirt') {
+    return <TeeModel size={size} baseColor={baseColor} finish={finish} front={front} back={back} />;
+  }
 
   // The scene sizes objects by their bounds; wide-bodied lathe shapes are scaled to depth.
   const zScale = isLathe(kind) && w > 0 ? d / w : 1;
