@@ -209,7 +209,7 @@ interface SceneContentProps {
   bounds: THREE.Box3;
   /** The same with the lid closed. */
   restBounds: THREE.Box3;
-  rootRef: RefObject<THREE.Group | null>;
+  rootRef: RefObject<THREE.Group>;
   onShadow: (handle: FloorShadowHandle) => () => void;
 }
 
