@@ -14,6 +14,7 @@ import {
   type MatName,
   type ObjectKind,
 } from '../lib/objectSpecs';
+import { mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { TextureMap } from './PackagingModel';
 
 /**
@@ -253,57 +254,151 @@ function buildLathe(kind: LatheKind, w: number, h: number, ctx: BuildContext): M
   return out;
 }
 
+/** Smooth-normal triangle panel over a 2D outline, subdivided so it can bulge. `zFn` gives the surface height. */
+function garmentPanel(shape: THREE.Shape, w: number, h: number, zFn: (x: number, y: number) => number, levels = 3): THREE.BufferGeometry {
+  const flat = new THREE.ShapeGeometry(shape, 8).toNonIndexed();
+  const p = flat.attributes.position.array as Float32Array;
+  type Pt = [number, number];
+  let tris: [Pt, Pt, Pt][] = [];
+  for (let i = 0; i < p.length; i += 9) tris.push([[p[i], p[i + 1]], [p[i + 3], p[i + 4]], [p[i + 6], p[i + 7]]]);
+  const mid = (a: Pt, b: Pt): Pt => [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+  for (let k = 0; k < levels; k++) {
+    const next: [Pt, Pt, Pt][] = [];
+    for (const [a, b, c] of tris) {
+      const ab = mid(a, b), bc = mid(b, c), ca = mid(c, a);
+      next.push([a, ab, ca], [ab, b, bc], [ca, bc, c], [ab, bc, ca]);
+    }
+    tris = next;
+  }
+  const pos = new Float32Array(tris.length * 9);
+  const uv = new Float32Array(tris.length * 6);
+  tris.forEach(([a, b, c], t) => {
+    [a, b, c].forEach((v, j) => {
+      const o = t * 9 + j * 3;
+      pos[o] = v[0];
+      pos[o + 1] = v[1];
+      pos[o + 2] = zFn(v[0], v[1]);
+      uv[t * 6 + j * 2] = v[0] / w + 0.5;
+      uv[t * 6 + j * 2 + 1] = v[1] / h;
+    });
+  });
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+  const merged = mergeVertices(g, 1e-3);
+  merged.computeVertexNormals();
+  return merged;
+}
+
+/** Print on a bulging panel: a small grid that follows the surface, so the art never floats or sinks. */
+function garmentArt(cx: number, cy: number, pw: number, ph: number, zFn: (x: number, y: number) => number, back: boolean): THREE.BufferGeometry {
+  const g = new THREE.PlaneGeometry(pw, ph, 16, 16);
+  planarUV(g, pw, ph);
+  const pos = g.attributes.position;
+  for (let i = 0; i < pos.count; i++) {
+    const X = cx + pos.getX(i);
+    const Y = cy + pos.getY(i);
+    pos.setXYZ(i, X, Y, zFn(X, Y) + EPS);
+  }
+  if (back) g.rotateY(Math.PI);
+  return g;
+}
+
 function buildGarment(kind: GarmentKind, w: number, h: number, d: number, ctx: BuildContext): MeshDesc[] {
-  // A thicker rounded rim reads as sewn fabric rather than a cut-out slab.
-  const b = Math.min(d * 0.45, w * 0.03);
   const pts = GARMENT_SHAPES[kind];
-  const shape = new THREE.Shape(pts.map(([x, y]) => new THREE.Vector2(x * (w - 2 * b), b + y * (h - 2 * b))));
+  // The sewn rim is thin; the front and back panels carry the volume out to the full depth.
+  const rim = Math.min(d * 0.1, w * 0.02);
+  const Wd = w - 2 * rim;
+  const Hd = h - 2 * rim;
+  const shape = new THREE.Shape(pts.map(([x, y]) => new THREE.Vector2(x * Wd, rim + y * Hd)));
   const g = new THREE.ExtrudeGeometry(shape, {
-    depth: Math.max(d - 2 * b, 1e-4),
+    depth: Math.max(d * 0.5 - 2 * rim, 1e-4),
     bevelEnabled: true,
-    bevelThickness: b,
-    bevelSize: b,
+    bevelThickness: rim,
+    bevelSize: rim,
     bevelSegments: 4,
   });
-  g.translate(0, 0, -(d - 2 * b) / 2);
+  g.translate(0, 0, -(d * 0.5 - 2 * rim) / 2);
   const out: MeshDesc[] = [{ geometry: g, mat: 'body' }];
-  const front = d / 2;
-  const trimThick = Math.max(d * 0.14, 0.6);
 
-  // Hem band: a darker strip of rib knit across the bottom of tops and trousers.
+  const base = d * 0.25; // height of the sewn edge
+  const V = d * 0.35; // how far the panel bellies out at the centre
+  const trimD = d * 0.56; // trims sit just proud of the body at their height
+
+  // Horizontal extent of the outline at a height (0 = hem, 1 = top), in normalised x.
+  const spanAt = (yn: number): [number, number] => {
+    let lo = Infinity;
+    let hi = -Infinity;
+    for (let i = 0; i < pts.length; i++) {
+      const [px, py] = pts[i];
+      const [qx, qy] = pts[(i + 1) % pts.length];
+      if ((py - yn) * (qy - yn) > 0 || py === qy) continue;
+      const t = (yn - py) / (qy - py);
+      const x = px + t * (qx - px);
+      lo = Math.min(lo, x);
+      hi = Math.max(hi, x);
+    }
+    return Number.isFinite(lo) ? [lo, hi] : [-0.5, 0.5];
+  };
+  // Dome across the panel and up its height: flat at the seams, fullest at the chest.
+  const dome = (X: number, Y: number) => {
+    const yn = Math.min(Math.max((Y - rim) / Hd, 0), 1);
+    const [lo, hi] = spanAt(yn);
+    const mid = (lo + hi) / 2;
+    const half = Math.max((hi - lo) / 2, 1e-3);
+    const nx = (X / Wd - mid) / half;
+    return Math.max(0, 1 - nx * nx) * Math.pow(Math.sin(Math.PI * yn), 0.6);
+  };
+  // Neckline dips on the front of tops so the collar sits in a visible hollow.
+  const hasNeck = kind === 't-shirt' || kind === 'polo' || kind === 'tank-top';
+  const neckDip = (X: number, Y: number) => {
+    if (!hasNeck) return 0;
+    const t = Math.min(Math.max((Y / h - 0.84) / 0.12, 0), 1);
+    const xr = X / (w * 0.2);
+    return d * 0.18 * t * t * Math.exp(-xr * xr * 2);
+  };
+  const frontZ = (X: number, Y: number) => base + V * dome(X, Y) - neckDip(X, Y);
+  const backZ = (X: number, Y: number) => base + V * dome(X, Y);
+
+  out.push({ geometry: garmentPanel(shape, w, h, frontZ), mat: 'body' });
+  out.push({ geometry: garmentPanel(shape, w, h, (x, y) => -backZ(x, y)), mat: 'body' });
+
+  // Hem band: a darker strip of rib knit across the bottom of tops.
   if (kind === 't-shirt' || kind === 'polo' || kind === 'hoodie' || kind === 'tank-top') {
     const hemW = pts.filter(([, y]) => y < 0.01).reduce((m, [x]) => Math.max(m, Math.abs(x)), 0) * w * 2 + d * 0.02;
-    out.push({ geometry: box(hemW, h * 0.035, d + trimThick * 0.6), mat: 'trim', position: [0, h * 0.0175, 0] });
+    out.push({ geometry: box(hemW, h * 0.035, trimD), mat: 'trim', position: [0, h * 0.0175, 0] });
   }
   // Waistband and ankle cuffs on sweatpants and shorts.
   if (kind === 'sweatpants' || kind === 'shorts') {
     const top = kind === 'sweatpants' ? 0.955 : 0.93;
-    out.push({ geometry: box(w * 0.72, h * 0.06, d + trimThick * 0.4), mat: 'trim', position: [0, top * h, 0] });
+    out.push({ geometry: box(w * 0.72, h * 0.06, trimD), mat: 'trim', position: [0, top * h, 0] });
     if (kind === 'sweatpants') {
       for (const x of [-0.2, 0.2]) {
-        out.push({ geometry: box(w * 0.3, h * 0.035, d + trimThick * 0.6), mat: 'trim', position: [x * w, h * 0.0175, 0] });
+        out.push({ geometry: box(w * 0.3, h * 0.035, trimD), mat: 'trim', position: [x * w, h * 0.0175, 0] });
       }
     }
   }
   // Sleeve hems on t-shirts and polos.
   if (kind === 't-shirt' || kind === 'polo') {
     for (const s of [-1, 1]) {
-      out.push({ geometry: box(w * 0.19, h * 0.025, d + trimThick * 0.6), mat: 'trim', position: [s * w * 0.45, h * 0.68, 0], rotation: [0, 0, s * 1.0] });
+      out.push({ geometry: box(w * 0.19, h * 0.025, trimD), mat: 'trim', position: [s * w * 0.45, h * 0.68, 0], rotation: [0, 0, s * 1.0] });
     }
   }
 
-  const print = GARMENT_PRINT[kind];
   if (ctx.frontAspect !== null) {
+    const print = GARMENT_PRINT[kind];
     const [pw, ph] = fit(print.w * w, print.h * h, ctx.frontAspect);
-    out.push({ geometry: artPlane(pw, ph), mat: 'art', position: [print.x * w, print.y * h, front + EPS] });
+    out.push({ geometry: garmentArt(print.x * w, print.y * h, pw, ph, frontZ, false), mat: 'art' });
   }
   if (ctx.backAspect !== null && kind !== 'apron') {
     const [pw, ph] = fit(0.46 * w, 0.4 * h, ctx.backAspect);
-    out.push({ geometry: artPlane(pw, ph), mat: 'artBack', position: [0, (kind === 'sweatpants' || kind === 'shorts' ? 0.8 : 0.6) * h, -front - EPS], rotation: [0, Math.PI, 0] });
+    const cy = (kind === 'sweatpants' || kind === 'shorts' ? 0.8 : 0.6) * h;
+    out.push({ geometry: garmentArt(0, cy, pw, ph, backZ, true), mat: 'artBack' });
   }
 
   if (kind === 'hoodie') {
-    // Kangaroo pocket: a raised panel with a stitched edge.
+    // Kangaroo pocket: a raised panel sitting on the front of the hoodie.
+    const pocketZ = frontZ(0, 0.22 * h) - d * 0.04;
     const pocket = new THREE.Shape([
       new THREE.Vector2(-0.2 * w, 0.12 * h),
       new THREE.Vector2(0.2 * w, 0.12 * h),
@@ -311,28 +406,30 @@ function buildGarment(kind: GarmentKind, w: number, h: number, d: number, ctx: B
       new THREE.Vector2(-0.15 * w, 0.32 * h),
     ]);
     const pg = new THREE.ExtrudeGeometry(pocket, { depth: d * 0.1, bevelEnabled: true, bevelThickness: d * 0.03, bevelSize: d * 0.03, bevelSegments: 3 });
-    out.push({ geometry: pg, mat: 'body', position: [0, 0, front - d * 0.06] });
+    out.push({ geometry: pg, mat: 'body', position: [0, 0, pocketZ] });
     for (const x of [-0.05, 0.05]) {
-      out.push({ geometry: cyl(w * 0.006, w * 0.006, h * 0.2, 8), mat: 'white', position: [x * w, 0.8 * h, front + w * 0.006] });
+      out.push({ geometry: cyl(w * 0.006, w * 0.006, h * 0.2, 8), mat: 'white', position: [x * w, 0.8 * h, frontZ(x * w, 0.8 * h) + w * 0.006] });
     }
     // Cuffs.
     for (const s of [-1, 1]) {
-      out.push({ geometry: box(w * 0.1, h * 0.03, d + trimThick * 0.6), mat: 'trim', position: [s * w * 0.45, h * 0.12, 0] });
+      out.push({ geometry: box(w * 0.1, h * 0.03, trimD), mat: 'trim', position: [s * w * 0.45, h * 0.12, 0] });
     }
   }
   if (kind === 'polo') {
     for (const s of [-1, 1]) {
       const collar = new THREE.Shape([
         new THREE.Vector2(0, 0.95 * h),
-        new THREE.Vector2(s * 0.16 * w, 1.0 * h - b),
+        new THREE.Vector2(s * 0.16 * w, 1.0 * h - rim),
         new THREE.Vector2(s * 0.13 * w, 0.88 * h),
       ]);
-      out.push({ geometry: new THREE.ExtrudeGeometry(collar, { depth: d * 0.06, bevelEnabled: true, bevelThickness: d * 0.02, bevelSize: d * 0.02, bevelSegments: 2 }), mat: 'body', position: [0, 0, front] });
+      const z = frontZ(0, 0.93 * h);
+      out.push({ geometry: new THREE.ExtrudeGeometry(collar, { depth: d * 0.06, bevelEnabled: true, bevelThickness: d * 0.02, bevelSize: d * 0.02, bevelSegments: 2 }), mat: 'body', position: [0, 0, z] });
     }
     // Placket with a three-button opening.
-    out.push({ geometry: box(w * 0.05, h * 0.16, d * 0.04), mat: 'body', position: [0, 0.86 * h, front + d * 0.02] });
+    const pz = frontZ(0, 0.86 * h);
+    out.push({ geometry: box(w * 0.05, h * 0.16, d * 0.04), mat: 'body', position: [0, 0.86 * h, pz + d * 0.02] });
     for (const y of [0.9, 0.84]) {
-      out.push({ geometry: cyl(w * 0.009, w * 0.009, d * 0.06, 12), mat: 'white', position: [0, y * h, front + d * 0.05], rotation: [Math.PI / 2, 0, 0] });
+      out.push({ geometry: cyl(w * 0.009, w * 0.009, d * 0.06, 12), mat: 'white', position: [0, y * h, pz + d * 0.05], rotation: [Math.PI / 2, 0, 0] });
     }
   }
   if (kind === 'apron') {
@@ -340,7 +437,7 @@ function buildGarment(kind: GarmentKind, w: number, h: number, d: number, ctx: B
     for (const s of [-1, 1]) {
       out.push({ geometry: box(w * 0.3, h * 0.02, d * 0.3), mat: 'body', position: [s * w * 0.46, h * 0.61, 0], rotation: [0, 0, s * -0.6] });
     }
-    out.push({ geometry: box(w * 0.5, h * 0.16, d * 0.2), mat: 'body', position: [0, h * 0.2, front + d * 0.1] });
+    out.push({ geometry: box(w * 0.5, h * 0.16, d * 0.2), mat: 'body', position: [0, h * 0.2, frontZ(0, 0.2 * h) + d * 0.1] });
   }
   return out;
 }
@@ -960,7 +1057,7 @@ function setSurface(m: THREE.MeshStandardMaterial, map: THREE.Texture | null, ba
   const before = `${!!m.map}|${!!m.bumpMap}`;
   m.map = map;
   m.bumpMap = fabric ? getFabricTexture() : null;
-  m.bumpScale = 1.2;
+  m.bumpScale = fabric ? 0.35 : 1.2;
   m.color.set(map ? '#ffffff' : (f.baseColor ?? baseColor));
   m.roughness = fabric ? Math.max(f.roughness, 0.85) : f.roughness;
   m.metalness = fabric ? 0 : f.metalness;
