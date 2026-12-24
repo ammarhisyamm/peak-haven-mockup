@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState, type ChangeEvent, type DragEvent, type ReactNode } from 'react';
-import { Layers, Upload, X } from 'lucide-react';
+import { useEffect, useId, useRef, useState, type ChangeEvent, type DragEvent, type ReactNode } from 'react';
+import { ChevronDown, Layers, Upload, X } from 'lucide-react';
 import {
   editableSize,
   fromMm,
@@ -12,21 +12,13 @@ import {
 import { Button } from './button';
 import { Input } from './input';
 import { Label } from './label';
+import { Slider } from './slider';
 import { Switch } from './switch';
 import { ToggleGroup, ToggleGroupItem } from './toggle-group';
 
 /* ------------------------------------------------------------------ */
 /* Layout primitives                                                  */
 /* ------------------------------------------------------------------ */
-
-export function PanelTitle({ children, aside }: { children: ReactNode; aside?: ReactNode }) {
-  return (
-    <div className="mb-4 flex items-center justify-between">
-      <h2 className="text-base font-semibold tracking-tight text-foreground">{children}</h2>
-      {aside}
-    </div>
-  );
-}
 
 export function Field({ label, children, hint }: { label: string; children: ReactNode; hint?: ReactNode }) {
   return (
@@ -43,6 +35,74 @@ export function SectionLabel({ children, aside }: { children: ReactNode; aside?:
     <div className="mb-2 mt-5 flex items-center justify-between">
       <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">{children}</h3>
       {aside}
+    </div>
+  );
+}
+
+/** Which sections the user opened or closed, kept while they move between tabs. */
+const sectionState = new Map<string, boolean>();
+
+/** A titled group of controls that folds away; `summary` shows its current setting while folded. */
+export function Section({
+  title,
+  summary,
+  defaultOpen = true,
+  children,
+}: {
+  title: string;
+  summary?: ReactNode;
+  defaultOpen?: boolean;
+  children: ReactNode;
+}) {
+  const [open, setOpen] = useState(() => sectionState.get(title) ?? defaultOpen);
+  const id = useId();
+  const toggle = () => {
+    sectionState.set(title, !open);
+    setOpen(!open);
+  };
+  return (
+    <section className="border-b border-border last:border-b-0">
+      <h2>
+        <button
+          type="button"
+          aria-expanded={open}
+          aria-controls={id}
+          onClick={toggle}
+          className="flex w-full items-center gap-3 rounded-md py-3.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          <span className="text-[15px] font-semibold tracking-tight text-foreground">{title}</span>
+          <span className="min-w-0 flex-1 truncate text-right text-xs font-normal text-muted-foreground">{!open && summary}</span>
+          <ChevronDown className={`size-4 shrink-0 text-muted-foreground transition-transform ${open ? 'rotate-180' : ''}`} />
+        </button>
+      </h2>
+      {open && (
+        <div id={id} className="pb-5">
+          {children}
+        </div>
+      )}
+    </section>
+  );
+}
+
+export function RangeField({
+  label,
+  value,
+  min,
+  max,
+  onChange,
+}: {
+  label: string;
+  value: number;
+  min: number;
+  max: number;
+  onChange: (v: number) => void;
+}) {
+  return (
+    <div className="mb-2 mt-3 text-sm text-foreground/85">
+      <p className="mb-2.5 flex justify-between">
+        {label} <span className="tabular-nums text-muted-foreground">{Math.round(value * 100)}%</span>
+      </p>
+      <Slider min={min} max={max} step={0.05} value={[value]} onValueChange={([v]) => onChange(v)} aria-label={label} />
     </div>
   );
 }
@@ -126,7 +186,7 @@ export function DropZone({
       }}
       onDragLeave={() => setOver(false)}
       onDrop={handleDrop}
-      className={`relative flex min-h-[180px] flex-col items-center justify-center gap-3 overflow-hidden rounded-2xl border-2 border-dashed p-4 text-center transition ${
+      className={`relative flex min-h-[150px] flex-col items-center justify-center gap-3 overflow-hidden rounded-2xl border-2 border-dashed p-4 text-center transition ${
         over ? 'border-primary bg-primary/15' : 'border-primary/40 bg-primary/5'
       }`}
     >

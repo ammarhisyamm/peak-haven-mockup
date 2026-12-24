@@ -4,7 +4,7 @@ import { Slider } from '../ui/slider';
 import { Switch } from '../ui/switch';
 import { useState } from 'react';
 import { NEUTRAL_COLOR, isNeutral, suggestFromImage, type ColorAdjust } from '../../lib/colorAdjust';
-import { Field, SectionLabel } from '../ui/controls';
+import { Field } from '../ui/controls';
 
 type NumericKey = Exclude<keyof ColorAdjust, 'cmykPreview'>;
 
@@ -70,15 +70,6 @@ export default function ColorControls({
 
   return (
     <div>
-      <SectionLabel
-        aside={
-          <Button variant="ghost" size="xs" disabled={isNeutral(value)} onClick={() => onChange(NEUTRAL_COLOR)}>
-            Reset
-          </Button>
-        }
-      >
-        Color
-      </SectionLabel>
       <Button
         variant="outline"
         size="sm"
@@ -115,6 +106,15 @@ export default function ColorControls({
         </div>
         <Switch id="cmyk-preview" checked={value.cmykPreview} onCheckedChange={(v) => set({ cmykPreview: v })} />
       </div>
+      <Button
+        variant="ghost"
+        size="sm"
+        className="mt-2 w-full"
+        disabled={isNeutral(value)}
+        onClick={() => onChange(NEUTRAL_COLOR)}
+      >
+        Reset colors
+      </Button>
     </div>
   );
 }

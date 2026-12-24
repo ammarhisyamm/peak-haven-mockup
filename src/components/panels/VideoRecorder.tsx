@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Download, Loader2, Video } from 'lucide-react';
 import type { VideoMode } from '../SceneViewport';
-import { PanelTitle, SectionLabel, Segmented } from '../ui/controls';
+import { Segmented } from '../ui/controls';
 import { Button } from '../ui/button';
 
 const DURATIONS = [4, 6, 8, 12];
@@ -11,7 +11,7 @@ export interface VideoResult {
   filename: string;
 }
 
-export default function VideoPanel({
+export default function VideoRecorder({
   canOpen,
   background,
   onRecord,
@@ -47,10 +47,6 @@ export default function VideoPanel({
 
   return (
     <div>
-      <PanelTitle>Animated video</PanelTitle>
-      <p className="-mt-2 mb-1 text-sm text-slate-500">Record an animation of the current scene from the current camera.</p>
-
-      <SectionLabel>Animation</SectionLabel>
       <Segmented
         value={mode}
         options={[
@@ -59,20 +55,25 @@ export default function VideoPanel({
         ]}
         onChange={setMode}
       />
-
-      <SectionLabel>Length</SectionLabel>
+      <div className="h-2" />
       <Segmented
         value={String(seconds)}
         options={DURATIONS.map((d) => ({ value: String(d), label: `${d}s` }))}
         onChange={(v) => setSeconds(Number(v))}
       />
 
-      <p className="mt-3 flex items-center gap-2 text-xs text-slate-500">
-        <span className="inline-block h-4 w-4 rounded-sm border border-slate-300" style={{ background }} />
-        Background color comes from More → Background (videos can't be transparent).
+      <p className="mt-3 flex items-center gap-2 text-xs text-muted-foreground">
+        <span className="inline-block size-4 shrink-0 rounded-sm border border-input" style={{ background }} />
+        Videos can't be transparent, so they use this color or the background you picked in Scene.
       </p>
 
-      <Button size="lg" onClick={record} disabled={busy} className="mt-4 h-11 w-full rounded-xl font-semibold disabled:cursor-wait">
+      <Button
+        size="lg"
+        variant="outline"
+        onClick={record}
+        disabled={busy}
+        className="mt-4 h-11 w-full rounded-xl font-semibold disabled:cursor-wait"
+      >
         {busy ? <Loader2 className="animate-spin" data-icon="inline-start" /> : <Video data-icon="inline-start" />}
         {busy ? `Recording ${seconds}s…` : 'Record video'}
       </Button>

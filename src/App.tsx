@@ -3,36 +3,32 @@ import {
   Box,
   Download,
   Focus,
+  FolderOpen,
   Hand,
   Image as ImageIcon,
-  LayoutGrid,
+  Keyboard,
   Loader2,
   Minus,
-  Moon,
-  MoreHorizontal,
+  PackageCheck,
+  PackageOpen,
   PanelRightClose,
   PanelRightOpen,
   PenTool,
   Plus,
-  Rotate3d,
-  Sun,
   Redo2,
-  PackageCheck,
-  PackageOpen,
-  Ruler,
+  RefreshCw,
+  Rotate3d,
   Undo2,
-  Video,
   type LucideIcon,
 } from 'lucide-react';
 import SceneViewport, { type SceneViewportHandle, type ViewName, type VideoMode } from './components/SceneViewport';
-import EditPanel from './components/panels/EditPanel';
-import ModelsPanel from './components/panels/ModelsPanel';
-import LayoutPanel from './components/panels/LayoutPanel';
-import VideoPanel, { type VideoResult } from './components/panels/VideoPanel';
-import MorePanel from './components/panels/MorePanel';
-import BackgroundPanel from './components/panels/BackgroundPanel';
+import ProductPanel from './components/panels/ProductPanel';
+import DesignPanel from './components/panels/DesignPanel';
+import ScenePanel from './components/panels/ScenePanel';
+import ExportPanel, { exportSizeLabel } from './components/panels/ExportPanel';
+import ProjectList from './components/panels/ProjectList';
+import type { VideoResult } from './components/panels/VideoRecorder';
 import {
-  CATEGORY_LABELS,
   canOpen,
   formatDimensions,
   getPreset,
@@ -45,8 +41,6 @@ import { useEditor, type EditorDoc } from './state/editor';
 import { DEFAULT_SETTINGS, type ViewSettings } from './state/settings';
 import { NEUTRAL_COLOR } from './lib/colorAdjust';
 import { DEFAULT_PLACEMENT } from './lib/artPlacement';
-import { useTheme } from './state/theme';
-import { Badge } from './components/reui/badge';
 import { Button } from './components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from './components/ui/dialog';
 import { Separator } from './components/ui/separator';
@@ -55,15 +49,23 @@ import { Tabs, TabsList, TabsTrigger } from './components/ui/tabs';
 import { ToggleGroup, ToggleGroupItem } from './components/ui/toggle-group';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from './components/ui/tooltip';
 
-type PanelId = 'edit' | 'models' | 'layout' | 'background' | 'video' | 'more';
+type PanelId = 'product' | 'design' | 'scene' | 'export';
 
+/** In the order people work: pick a product, put the design on it, set the scene, take it away. */
 const TABS: { id: PanelId; label: string; icon: LucideIcon }[] = [
-  { id: 'edit', label: 'Edit', icon: PenTool },
-  { id: 'models', label: 'Models', icon: Box },
-  { id: 'layout', label: 'Layout', icon: LayoutGrid },
-  { id: 'background', label: 'Scene', icon: ImageIcon },
-  { id: 'video', label: 'Video', icon: Video },
-  { id: 'more', label: 'More', icon: MoreHorizontal },
+  { id: 'product', label: 'Product', icon: Box },
+  { id: 'design', label: 'Design', icon: PenTool },
+  { id: 'scene', label: 'Scene', icon: ImageIcon },
+  { id: 'export', label: 'Export', icon: Download },
+];
+
+const SHORTCUTS: [string, string][] = [
+  ['Drag', 'Turn the product, or move it with the hand tool'],
+  ['Right-drag', 'Move'],
+  ['Scroll or pinch', 'Zoom'],
+  ['Double-click', 'Open or close the lid'],
+  ['⌘/Ctrl Z', 'Undo'],
+  ['⇧ ⌘/Ctrl Z', 'Redo'],
 ];
 
 const VIEWS: { id: ViewName; label: string }[] = [
@@ -106,8 +108,8 @@ export default function App() {
   const viewportRef = useRef<SceneViewportHandle>(null);
   const { doc, update, replace, undo, redo, canUndo, canRedo } = useEditor();
   const [settings, setSettings] = useState<ViewSettings>(DEFAULT_SETTINGS);
-  const [panel, setPanel] = useState<PanelId | null>('edit');
-  const { theme, toggle: toggleTheme } = useTheme();
+  const [panel, setPanel] = useState<PanelId | null>('product');
+  const [dialog, setDialog] = useState<'projects' | 'shortcuts' | null>(null);
   const [panMode, setPanMode] = useState(false);
   const [isExporting, setIsExporting] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
@@ -180,7 +182,7 @@ export default function App() {
     }
   }, [preset.id, settings]);
 
-  const videoBackground = settings.transparentBg ? (theme === 'dark' ? '#151529' : '#f5f3ee') : settings.bgColor;
+  const videoBackground = settings.transparentBg ? '#f5f3ee' : settings.bgColor;
   const recordVideo = useCallback(
     async (mode: VideoMode, seconds: number): Promise<VideoResult> => {
       const viewport = viewportRef.current;
@@ -233,6 +235,7 @@ export default function App() {
       });
       const next: EditorDoc = { ...project.doc, artwork };
       replace(next);
+      setDialog(null);
       setToast(`Opened "${project.name}".`);
     },
     [replace, makeUrl],
@@ -244,21 +247,34 @@ export default function App() {
 
   let panelContent: ReactNode = null;
   switch (panel) {
-    case 'edit':
+    case 'product':
       panelContent = (
-        <EditPanel
+        <ProductPanel
           preset={preset}
           basePreset={basePreset}
           isCustom={doc.size !== null}
+          unit={settings.unit}
+          onUnitChange={(unit) => patchSettings({ unit })}
+          onSelect={(presetId) => {
+            if (presetId === doc.presetId) return;
+            const color = getPreset(presetId).defaultColor;
+            update({ presetId, size: null, open: 0, ...(color ? { baseColor: color } : {}) });
+          }}
+          onSize={(size) => update({ size })}
+        />
+      );
+      break;
+    case 'design':
+      panelContent = (
+        <DesignPanel
+          preset={preset}
           artwork={doc.artwork}
           finish={doc.finish}
           baseColor={doc.baseColor}
-          unit={settings.unit}
-          onUnitChange={(unit) => patchSettings({ unit })}
           onUpload={setArtwork}
           onFinish={(finish) => update({ finish })}
           onBaseColor={(baseColor) => update({ baseColor }, 'baseColor')}
-          onSize={(size) => update({ size })}
+          onShowDieline={showDieline}
           onDownloadDieline={downloadDieline}
           labelShift={doc.labelShift ?? 0}
           onLabelShift={(labelShift) => update({ labelShift }, 'labelShift')}
@@ -269,35 +285,23 @@ export default function App() {
         />
       );
       break;
-    case 'models':
+    case 'scene':
       panelContent = (
-        <ModelsPanel
-          preset={preset}
-          basePreset={basePreset}
-          unit={settings.unit}
-          onUnitChange={(unit) => patchSettings({ unit })}
-          onSelect={(presetId) => {
-            if (presetId === doc.presetId) return;
-            const color = getPreset(presetId).defaultColor;
-            update({ presetId, size: null, open: 0, ...(color ? { baseColor: color } : {}) });
-          }}
-          onSize={(size) => update({ size })}
-          onSaveProject={saveCurrentProject}
-          onOpenProject={openProject}
-        />
+        <ScenePanel settings={settings} onChange={patchSettings} layoutId={doc.layoutId} onLayout={(layoutId) => update({ layoutId })} />
       );
       break;
-    case 'layout':
-      panelContent = <LayoutPanel layoutId={doc.layoutId} onSelect={(layoutId) => update({ layoutId })} />;
-      break;
-    case 'background':
-      panelContent = <BackgroundPanel settings={settings} onChange={patchSettings} />;
-      break;
-    case 'video':
-      panelContent = <VideoPanel canOpen={openable} background={videoBackground} onRecord={recordVideo} />;
-      break;
-    case 'more':
-      panelContent = <MorePanel settings={settings} onChange={patchSettings} />;
+    case 'export':
+      panelContent = (
+        <ExportPanel
+          settings={settings}
+          onChange={patchSettings}
+          onExport={exportImage}
+          isExporting={isExporting}
+          canOpen={openable}
+          videoBackground={videoBackground}
+          onRecord={recordVideo}
+        />
+      );
       break;
   }
 
@@ -316,40 +320,44 @@ export default function App() {
           </div>
 
           <div className="flex min-w-0 flex-1 justify-center">
-            <div className="flex min-w-0 items-center gap-2 rounded-full border border-border bg-card px-3 py-1 text-sm shadow-xs">
+            <button
+              type="button"
+              onClick={() => setPanel('product')}
+              title="Change product"
+              className="flex min-w-0 items-center gap-2 rounded-full border border-border bg-card px-3 py-1 text-sm shadow-xs outline-none transition hover:border-input focus-visible:ring-2 focus-visible:ring-ring"
+            >
               <span className="truncate font-medium">{preset.name}</span>
               <span className="hidden shrink-0 tabular-nums text-muted-foreground md:inline">
                 {formatDimensions(preset, settings.unit)}
               </span>
-              <Badge variant="primary-light" radius="full" className="hidden lg:inline-flex">
-                {CATEGORY_LABELS[preset.category]}
-              </Badge>
-            </div>
+            </button>
           </div>
 
           <div className="flex shrink-0 items-center gap-1">
             <ToolButton label="Undo (Ctrl/⌘ Z)" onClick={undo} disabled={!canUndo} icon={Undo2} />
             <ToolButton label="Redo (Shift Ctrl/⌘ Z)" onClick={redo} disabled={!canRedo} icon={Redo2} />
-            <ToolButton
-              label={theme === 'dark' ? 'Light mode' : 'Dark mode'}
-              onClick={toggleTheme}
-              icon={theme === 'dark' ? Sun : Moon}
-            />
             <Separator orientation="vertical" className="mx-1 hidden h-6 md:block" />
+            <ToolButton label="Saved projects" onClick={() => setDialog('projects')} icon={FolderOpen} />
+            <span className="hidden md:block">
+              <ToolButton label="Controls and shortcuts" onClick={() => setDialog('shortcuts')} icon={Keyboard} />
+            </span>
             <span className="hidden md:block">
               <ToolButton
                 label={panelOpen ? 'Hide panel' : 'Show panel'}
-                onClick={() => setPanel((p) => (p ? null : 'edit'))}
+                onClick={() => setPanel((p) => (p ? null : 'product'))}
                 icon={panelOpen ? PanelRightClose : PanelRightOpen}
               />
             </span>
             <Button
               onClick={exportImage}
               disabled={isExporting}
-              className="ml-1 h-9 rounded-full px-4 font-display font-bold shadow-[0_0_24px_rgba(202,255,92,0.25)] disabled:cursor-wait"
+              aria-label="Download image"
+              className="ml-1 h-9 rounded-full px-4 font-display font-bold disabled:cursor-wait"
             >
               {isExporting ? <Loader2 className="animate-spin" data-icon="inline-start" /> : <Download data-icon="inline-start" />}
-              <span className="hidden sm:inline">Export {settings.exportFormat.toUpperCase()}</span>
+              <span className="hidden sm:inline">
+                Download {settings.exportFormat.toUpperCase()} · {exportSizeLabel(settings.exportEdge)}
+              </span>
             </Button>
           </div>
         </header>
@@ -388,7 +396,7 @@ export default function App() {
             </div>
 
             {/* Canvas tools, left edge */}
-            <div className="absolute left-3 top-1/2 z-10 flex -translate-y-1/2 flex-col items-center gap-1 rounded-xl border border-border bg-card/90 p-1 shadow-xs backdrop-blur-sm">
+            <div className="absolute left-3 top-1/2 z-10 hidden -translate-y-1/2 flex-col md:flex items-center gap-1 rounded-xl border border-border bg-card/90 p-1 shadow-xs backdrop-blur-sm">
               <ToggleGroup
                 type="single"
                 orientation="vertical"
@@ -404,15 +412,13 @@ export default function App() {
               <ToolButton label="Zoom out" onClick={() => viewportRef.current?.zoom(1.2)} icon={Minus} side="right" />
               <ToolButton label="Fit to view" onClick={() => viewportRef.current?.resetView()} icon={Focus} side="right" />
               <Separator className="my-0.5 w-6" />
-              {openable && (
-                <ToolButton
-                  label={doc.open > 0.5 ? 'Close box' : 'Open box'}
-                  onClick={toggleOpen}
-                  icon={doc.open > 0.5 ? PackageOpen : PackageCheck}
-                  side="right"
-                />
-              )}
-              <ToolButton label="View dieline" onClick={showDieline} icon={Ruler} side="right" />
+              <ToolButton
+                label={settings.autoRotate ? 'Stop spinning' : 'Spin slowly'}
+                onClick={() => patchSettings({ autoRotate: !settings.autoRotate })}
+                icon={RefreshCw}
+                pressed={settings.autoRotate}
+                side="right"
+              />
             </div>
 
             {/* Views + lid, bottom */}
@@ -433,18 +439,26 @@ export default function App() {
                 {openable && (
                   <>
                     <Separator orientation="vertical" className="mx-1 h-6" />
-                    <div className="flex shrink-0 items-center gap-3 px-2 text-xs font-medium text-muted-foreground" title="Open or close the lid">
-                      Lid
+                    <div className="flex shrink-0 items-center gap-2 pr-2">
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={toggleOpen}
+                        aria-label={doc.open > 0.5 ? 'Close box' : 'Open box'}
+                        className="px-2 text-muted-foreground"
+                      >
+                        {doc.open > 0.5 ? <PackageOpen data-icon="inline-start" /> : <PackageCheck data-icon="inline-start" />}
+                        {doc.open > 0.5 ? 'Close' : 'Open'}
+                      </Button>
                       <Slider
                         min={0}
                         max={1}
                         step={0.01}
                         value={[doc.open]}
                         onValueChange={([open]) => update({ open }, 'open')}
-                        className="w-20 shrink-0 sm:w-28"
+                        className="w-12 shrink-0 sm:w-28"
                         aria-label="Open the box"
                       />
-                      <span className="w-8 tabular-nums text-foreground/60">{Math.round(doc.open * 100)}%</span>
                     </div>
                   </>
                 )}
@@ -454,9 +468,9 @@ export default function App() {
 
           {/* Inspector, right */}
           {panelOpen ? (
-            <aside className="z-10 flex max-h-[50vh] min-h-0 flex-col border-t border-border bg-background md:max-h-none md:w-[380px] md:border-l md:border-t-0">
+            <aside className="z-10 flex max-h-[50vh] min-h-0 flex-col border-t border-border bg-background md:max-h-none md:w-[360px] md:border-l md:border-t-0">
               <PanelTabs panel={panel} onSelect={setPanel} />
-              <div className="min-h-0 flex-1 overflow-y-auto px-5 pb-6 pt-5">{panelContent}</div>
+              <div className="min-h-0 flex-1 overflow-y-auto px-5 pb-6" key={panel}>{panelContent}</div>
             </aside>
           ) : (
             <aside className="z-10 border-t border-border bg-background md:w-16 md:border-l md:border-t-0">
@@ -474,13 +488,36 @@ export default function App() {
           </div>
         )}
 
+        <Dialog open={dialog !== null} onOpenChange={(open) => !open && setDialog(null)}>
+          <DialogContent className="gap-4 p-5 sm:max-w-md">
+            <DialogHeader className="pr-8">
+              <DialogTitle className="text-lg font-semibold">{dialog === 'shortcuts' ? 'Controls and shortcuts' : 'Saved projects'}</DialogTitle>
+              <DialogDescription className="text-xs">
+                {dialog === 'shortcuts' ? 'How to move around the stage.' : 'Keep this mockup and come back to it later.'}
+              </DialogDescription>
+            </DialogHeader>
+            {dialog === 'shortcuts' ? (
+              <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 text-sm">
+                {SHORTCUTS.map(([keys, action]) => (
+                  <div key={keys} className="contents">
+                    <dt className="font-medium">{keys}</dt>
+                    <dd className="text-muted-foreground">{action}</dd>
+                  </div>
+                ))}
+              </dl>
+            ) : (
+              <ProjectList onSave={saveCurrentProject} onOpen={openProject} />
+            )}
+          </DialogContent>
+        </Dialog>
+
         <Dialog open={dielineUrl !== null} onOpenChange={(open) => !open && closeDieline()}>
           <DialogContent className="flex max-h-[calc(100%-2rem)] flex-col gap-3 p-5 sm:max-w-4xl">
             <DialogHeader className="pr-8">
               <DialogTitle className="text-lg font-semibold">Dieline · {preset.id}</DialogTitle>
               <DialogDescription className="text-xs">
                 Black = cut, blue dashed = fold, sizes in mm. Design on this template at the same size, then upload it in
-                Edit.
+                Design.
               </DialogDescription>
             </DialogHeader>
             <div className="min-h-0 flex-1 overflow-auto rounded-xl border border-border bg-brand-canvas p-4">
@@ -529,7 +566,7 @@ function PanelTabs({
               key={item.id}
               value={item.id}
               title={item.label}
-              className={`h-auto flex-1 flex-col gap-1 rounded-lg px-1 py-2 text-[11px] text-muted-foreground hover:bg-muted data-active:border-primary/25! data-active:bg-primary/10! data-active:text-primary! data-active:shadow-none ${
+              className={`h-auto flex-1 flex-col gap-1 rounded-lg px-1 py-2 text-[11px] text-muted-foreground hover:bg-muted data-active:border-transparent! data-active:bg-primary! data-active:text-primary-foreground! data-active:shadow-none ${
                 compact ? 'md:w-full md:flex-none' : ''
               }`}
             >
@@ -548,12 +585,15 @@ function ToolButton({
   icon: Icon,
   onClick,
   disabled,
+  pressed,
   side = 'bottom',
 }: {
   label: string;
   icon: LucideIcon;
   onClick: () => void;
   disabled?: boolean;
+  /** Set for tools that switch on and off. */
+  pressed?: boolean;
   side?: 'bottom' | 'right';
 }) {
   return (
@@ -565,7 +605,8 @@ function ToolButton({
           onClick={onClick}
           disabled={disabled}
           aria-label={label}
-          className="size-9 text-foreground/70 hover:text-foreground disabled:opacity-30"
+          aria-pressed={pressed}
+          className={`size-9 hover:text-foreground disabled:opacity-30 ${pressed ? 'bg-primary/15 text-primary' : 'text-foreground/70'}`}
         >
           <Icon className="size-[18px]" strokeWidth={1.75} />
         </Button>
