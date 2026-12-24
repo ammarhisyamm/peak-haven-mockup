@@ -1,3 +1,4 @@
+import { FLAT_KINDS } from '../lib/objectSpecs';
 import {
   Component,
   Suspense,
@@ -58,6 +59,9 @@ const VIEW_DIRECTIONS: Record<ViewName, Vec3> = {
   side: [1, 0.18, 0.02],
   top: [0.001, 1, 0.02],
 };
+
+/** Low, flat objects show their top at 3/4, so they are seen from higher up. */
+const FLAT_ANGLE: Vec3 = [0.55, 1.5, 1.5];
 
 interface Framing {
   target: THREE.Vector3;
@@ -308,7 +312,9 @@ const SceneViewport = forwardRef<SceneViewportHandle, SceneViewportProps>(functi
     setViewState((v) => ({ dir: null, nonce: v.nonce }));
   }, [preset.id, layoutId, sizeKey]);
 
-  const direction = view.dir ?? layoutDef.view ?? VIEW_DIRECTIONS.angle;
+  const requested = view.dir ?? layoutDef.view ?? VIEW_DIRECTIONS.angle;
+  const flat = preset.category === 'object' && (FLAT_KINDS.includes(preset.kind) || preset.kind === 'insert' || preset.kind === 'sleeve-box');
+  const direction = flat && requested === VIEW_DIRECTIONS.angle ? FLAT_ANGLE : requested;
   const framingKey = `${preset.id}:${layoutId}:${sizeKey}:${view.nonce}:${lidUp}`;
   const initial = useMemo(() => computeFraming(bounds, 16 / 10, direction), []); // eslint-disable-line react-hooks/exhaustive-deps
 

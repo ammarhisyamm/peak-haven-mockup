@@ -169,18 +169,18 @@ export function filmSide({ w, h, depth, kind, sign }: FilmOptions): THREE.Buffer
           : Math.pow(Math.max(Math.cos((s * Math.PI) / 2), 0), 0.55) * (0.9 + 0.1 * s);
       const belly = kind === 'pillow' ? across * along : THREE.MathUtils.lerp(baseCurve(u), across, Math.min(s * 3, 1)) * along;
       // Wrinkles fan out from the seals and fade towards the full middle.
-      const nearTop = Math.exp(-(1 - s) * 7);
-      const nearBottom = kind === 'pillow' ? Math.exp(-s * 7) : 0;
-      const nearSide = Math.exp(-Math.min(u, 1 - u) * 14);
+      const nearTop = Math.exp(-(1 - s) * 4.5);
+      const nearBottom = kind === 'pillow' ? Math.exp(-s * 4.5) : 0;
+      const nearSide = Math.exp(-Math.min(u, 1 - u) * 9);
       const fan = Math.sin(u * 31 + noise(u * 4, 2) * 2.4) * (nearTop + nearBottom) * across;
       const side = Math.sin(v * 38 + noise(v * 5, u * 3) * 2) * nearSide * across;
       const crumple = noise(u * 7 + sign, v * 9) * 0.35;
-      z = belly * depth + depth * (fan * 0.055 + side * 0.05 + crumple * 0.05 * across) * Math.min(1, along * 3);
-      pull = belly * 0.045;
+      z = belly * depth + depth * (fan * 0.15 + side * 0.11 + crumple * 0.16 * across) * Math.min(1, along * 3);
+      pull = belly * 0.06;
       z = Math.max(z, 0);
     } else if (kind === 'pillow') {
       // Crimped heat seal.
-      z = Math.sin(v * h * (260 / h)) * depth * 0.012;
+      z = Math.sin(v * h * (260 / h)) * depth * 0.03;
     } else {
       // Zipper: two pressed lines under the header.
       const line = (at: number) => Math.exp(-Math.pow((v - at) / 0.0035, 2));

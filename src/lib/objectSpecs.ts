@@ -99,6 +99,9 @@ export type MatName =
   | 'screen'
   | 'wood'
   | 'ribbon'
+  | 'well'
+  | 'shade'
+  | 'lens'
   | 'key'
   | 'trackpad';
 
@@ -293,7 +296,7 @@ export const LATHE_SPECS: Record<LatheKind, LatheSpec> = {
     parts: [
       { pts: [[0, 0], [0.6, 0], [0.62, 0.03], [0.85, 0.25], [0.97, 0.6], [1, 1], [0.94, 1], [0.91, 0.6], [0.8, 0.3], [0.58, 0.08], [0, 0.08]], mat: 'body' },
     ],
-    label: { y0: 0.5, y1: 0.9, r0: 0.955, r1: 1.0, wrap: 'aspect' },
+    label: { y0: 0.34, y1: 0.93, r0: 0.9, r1: 1.0, wrap: 'aspect' },
   },
   bucket: {
     parts: [
