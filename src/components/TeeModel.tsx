@@ -37,7 +37,8 @@ export function TeeModel({
     const box = new THREE.Box3().setFromObject(root);
     const c = box.getCenter(new THREE.Vector3());
     const sz = box.getSize(new THREE.Vector3());
-    const sx = w / sz.x, sy = h / sz.y, sz2 = d / sz.z;
+    // Keep the model's real proportions: depth scales with the width, so the shirt is not squashed to the preset depth.
+    const sx = w / sz.x, sy = h / sz.y, sz2 = sx * (d > 0 ? 1 : 0);
 
     const meshes: THREE.Mesh[] = [];
     root.traverse((o) => {
@@ -47,6 +48,7 @@ export function TeeModel({
       const m = new THREE.MeshStandardMaterial({
         map: src0.map ?? null,
         normalMap: src0.normalMap ?? null,
+        normalScale: new THREE.Vector2(1.2, 1.2),
         roughnessMap: src0.roughnessMap ?? null,
         metalnessMap: src0.metalnessMap ?? null,
         side: THREE.DoubleSide,
@@ -61,7 +63,7 @@ export function TeeModel({
     // Artwork on the surface: ray cast through the model to find the front and back faces at the chest.
     const raycaster = new THREE.Raycaster();
     const surfaceAt = (dir: 1 | -1) => {
-      const y = box.min.y + sz.y * (1 - PRINT.y);
+      const y = box.min.y + sz.y * PRINT.y;
       const origin = new THREE.Vector3(c.x, y, dir > 0 ? box.max.z + 1 : box.min.z - 1);
       raycaster.set(origin, new THREE.Vector3(0, 0, -dir));
       const hit = raycaster.intersectObject(root, true)[0];
@@ -82,7 +84,11 @@ export function TeeModel({
       const hit = surfaceAt(dir);
       if (!hit || !hit.face) continue;
       const n = hit.face.normal.clone().transformDirection((hit.object as THREE.Object3D).matrixWorld).normalize();
-      const pw = PRINT.w * sz.x, ph = PRINT.h * sz.y;
+      // The print keeps the artwork's own proportions inside the print box.
+      const img = tex.image as { width?: number; height?: number } | undefined;
+      const aspect = img?.width && img?.height ? img.width / img.height : 1;
+      const maxW = PRINT.w * sz.x, maxH = PRINT.h * sz.y;
+      const pw = Math.min(maxW, maxH * aspect), ph = pw / aspect;
       // A decal is projected onto the shirt surface, so the print follows its curve instead of floating.
       const orient = new THREE.Euler().setFromQuaternion(
         new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), n),
