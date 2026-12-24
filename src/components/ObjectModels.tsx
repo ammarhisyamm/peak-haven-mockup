@@ -305,76 +305,7 @@ function garmentArt(cx: number, cy: number, pw: number, ph: number, zFn: (x: num
   return g;
 }
 
-/**
- * A whole T-shirt as one sheet: front and back share a rounded outline, and the cloth swells from
- * the outline inward, so the sleeves and shoulders are rounded and the edges (neck, sleeves, hem)
- * stay open with real fabric thickness. Artwork sits on the front surface.
- */
-function buildTee(w: number, h: number, d: number, ctx: BuildContext): MeshDesc[] {
-  // Tee silhouette: straight hem, a deep armpit notch so the sleeve reads, sleeves angled out.
-  const TEE: [number, number][] = [
-    [-0.33, 0], [0.33, 0], [0.33, 0.6], [0.37, 0.6], [0.48, 0.5], [0.5, 0.56], [0.46, 0.78], [0.3, 0.92], [0.12, 0.97],
-    [0, 0.93], [-0.12, 0.97], [-0.3, 0.92], [-0.46, 0.78], [-0.5, 0.56], [-0.48, 0.5], [-0.37, 0.6], [-0.33, 0.6],
-  ];
-  // Corners stay sharp, so the hem and sleeve ends keep their shape.
-  const outline = TEE.map(([x, y]) => [x * w, y * h] as [number, number]);
-  const edgeT = d * 0.12; // fabric thickness at the open edges
-  const fullT = d * 0.5; // half the thickness at the centre of the sheet
-  const reach = w * 0.06; // a narrow band of swell at the edges; the middle of the sheet stays flat
-
-  const distToOutline = (X: number, Y: number) => {
-    let best = Infinity;
-    for (let i = 0; i < outline.length; i++) {
-      const [ax, ay] = outline[i];
-      const [bx, by] = outline[(i + 1) % outline.length];
-      const vx = bx - ax, vy = by - ay;
-      const len2 = vx * vx + vy * vy || 1e-9;
-      const t = Math.max(0, Math.min(1, ((X - ax) * vx + (Y - ay) * vy) / len2));
-      best = Math.min(best, Math.hypot(ax + t * vx - X, ay + t * vy - Y));
-    }
-    return best;
-  };
-  // A quarter-round from the open edge up to the full sheet thickness.
-  const thickness = (X: number, Y: number) => {
-    const u = 1 - Math.min(distToOutline(X, Y) / reach, 1);
-    return edgeT + (fullT - edgeT) * Math.sqrt(Math.max(0, 1 - u * u));
-  };
-
-  const shape = new THREE.Shape(outline.map(([x, y]) => new THREE.Vector2(x, y)));
-  const front = garmentPanel(shape, w, h, (x, y) => thickness(x, y), 4);
-  const back = garmentPanel(shape, w, h, (x, y) => -thickness(x, y), 4);
-
-  // The sewn-edge wall joins front and back along the whole outline, so no edge is see-through.
-  const wall: number[] = [];
-  for (let i = 0; i < outline.length; i++) {
-    const [ax, ay] = outline[i];
-    const [bx, by] = outline[(i + 1) % outline.length];
-    const fa = thickness(ax, ay), fb = thickness(bx, by);
-    wall.push(ax, ay, fa, bx, by, fb, bx, by, -fb, ax, ay, fa, bx, by, -fb, ax, ay, -fa);
-  }
-  const wallGeo = new THREE.BufferGeometry();
-  wallGeo.setAttribute('position', new THREE.Float32BufferAttribute(wall, 3));
-  wallGeo.computeVertexNormals();
-
-  const out: MeshDesc[] = [
-    { geometry: front, mat: 'body' },
-    { geometry: back, mat: 'body' },
-    { geometry: wallGeo, mat: 'body' },
-  ];
-  if (ctx.frontAspect !== null) {
-    const print = GARMENT_PRINT['t-shirt'];
-    const [pw, ph] = fit(print.w * w, print.h * h, ctx.frontAspect);
-    out.push({ geometry: garmentArt(print.x * w, print.y * h, pw, ph, thickness, false), mat: 'art' });
-  }
-  if (ctx.backAspect !== null) {
-    const [pw, ph] = fit(0.46 * w, 0.4 * h, ctx.backAspect);
-    out.push({ geometry: garmentArt(0, 0.6 * h, pw, ph, thickness, true), mat: 'artBack' });
-  }
-  return out;
-}
-
 function buildGarment(kind: GarmentKind, w: number, h: number, d: number, ctx: BuildContext): MeshDesc[] {
-  if ((kind as string) === 't-shirt') return buildTee(w, h, d, ctx);
   const pts = GARMENT_SHAPES[kind];
   // The sewn rim is thin; the front and back panels carry the volume out to the full depth.
   const rim = Math.min(d * 0.1, w * 0.02);
@@ -1188,13 +1119,12 @@ export function ObjectMesh({
     materials.wax.color.set(baseColor);
   }, [materials, front, back, baseColor, finish, fabric]);
 
-  // T-shirts use the CC0 model; everything else is generated here.
-  if ((kind as string) === 't-shirt') {
-    return <TeeModel size={size} baseColor={baseColor} finish={finish} front={front} back={back} />;
-  }
-
   // The scene sizes objects by their bounds; wide-bodied lathe shapes are scaled to depth.
   const zScale = isLathe(kind) && w > 0 ? d / w : 1;
+
+  if (kind === 't-shirt') {
+    return <TeeModel size={size} baseColor={baseColor} finish={finish} front={front} back={back} />;
+  }
 
   return (
     // A phone case is about its back, so it faces the camera back-first.

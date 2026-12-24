@@ -10,6 +10,16 @@ export const TEE_MODEL_URL = '/models/tee.glb';
 /** Front artwork is placed on the chest, sized like the print area of a shirt. */
 const PRINT = { x: 0, y: 0.62, w: 0.4, h: 0.36 };
 
+/** Drops decal triangles on the inside of the fabric, which would otherwise shimmer through the thin shell. */
+function keepFacing(geo: THREE.BufferGeometry, dir: 1 | -1) {
+  const normal = geo.getAttribute('normal');
+  const keep: number[] = [];
+  for (let i = 0; i < normal.count; i += 3) {
+    if ((normal.getZ(i) + normal.getZ(i + 1) + normal.getZ(i + 2)) * dir > 0) keep.push(i, i + 1, i + 2);
+  }
+  geo.setIndex(keep);
+}
+
 /**
  * A real T-shirt model, fitted to the garment box. The colour tints the knit; the artwork is a
  * flat print laid on the surface where the front (or back) of the shirt is, found by ray casting.
@@ -83,19 +93,20 @@ export function TeeModel({
       if (!tex) continue;
       const hit = surfaceAt(dir);
       if (!hit || !hit.face) continue;
-      const n = hit.face.normal.clone().transformDirection((hit.object as THREE.Object3D).matrixWorld).normalize();
       // The print keeps the artwork's own proportions inside the print box.
       const img = tex.image as { width?: number; height?: number } | undefined;
       const aspect = img?.width && img?.height ? img.width / img.height : 1;
       const maxW = PRINT.w * sz.x, maxH = PRINT.h * sz.y;
       const pw = Math.min(maxW, maxH * aspect), ph = pw / aspect;
       // A decal is projected onto the shirt surface, so the print follows its curve instead of floating.
-      const orient = new THREE.Euler().setFromQuaternion(
-        new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), n),
-      );
+      // Project straight along z: following the face normal tilts the print and lifts its edges off the fabric.
+      const orient = new THREE.Euler(0, dir > 0 ? 0 : Math.PI, 0);
       const decalGeo = new DecalGeometry(hit.object as THREE.Mesh, hit.point, orient, new THREE.Vector3(pw, ph, sz.z * 0.5));
+      keepFacing(decalGeo, dir);
       const mat = new THREE.MeshStandardMaterial({
         map: tex,
+        transparent: true,
+        depthWrite: false,
         roughness: 0.9,
         side: THREE.FrontSide,
         polygonOffset: true,
