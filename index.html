@@ -2,7 +2,10 @@
 <html lang="en" class="light style-nova">
   <head>
     <meta charset="UTF-8" />
-    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="icon" href="/favicon.ico" sizes="48x48" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" sizes="any" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <link rel="manifest" href="/site.webmanifest" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="theme-color" content="#151529" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -13,6 +16,8 @@
         if (localStorage.getItem('moqzuno-theme') === 'dark') document.documentElement.classList.replace('light', 'dark');
       } catch (e) {}
     </script>
+    <meta name="application-name" content="MOQZUNO" />
+    <meta name="apple-mobile-web-app-title" content="MOQZUNO" />
     <title>MOQZUNO · Make it look unreal.</title>
   </head>
   <body>
