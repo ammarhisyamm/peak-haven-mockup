@@ -63,6 +63,7 @@ const SHORTCUTS: [string, string][] = [
   ['Drag', 'Turn the product, or move it with the hand tool'],
   ['Right-drag', 'Move'],
   ['Scroll or pinch', 'Zoom'],
+  ['Drag a prop', 'Move it around the scene'],
   ['Double-click', 'Open or close the lid'],
   ['⌘/Ctrl Z', 'Undo'],
   ['⇧ ⌘/Ctrl Z', 'Redo'],
@@ -118,7 +119,20 @@ export default function App() {
   const basePreset = useMemo(() => getPreset(doc.presetId), [doc.presetId]);
   const preset = useMemo(() => resolvePreset(basePreset, doc.size), [basePreset, doc.size]);
   const openable = canOpen(preset);
-  const patchSettings = useCallback((patch: Partial<ViewSettings>) => setSettings((s) => ({ ...s, ...patch })), []);
+  const patchSettings = useCallback(
+    (patch: Partial<ViewSettings>) =>
+      setSettings((s) => ({
+        ...s,
+        // Another scene has other props, so they start from their own places.
+        ...(patch.backdrop !== undefined && patch.backdrop !== s.backdrop ? { propMoves: {} } : {}),
+        ...patch,
+      })),
+    [],
+  );
+  const moveProp = useCallback(
+    (index: number, shift: [number, number]) => setSettings((s) => ({ ...s, propMoves: { ...s.propMoves, [index]: shift } })),
+    [],
+  );
 
   useEffect(() => {
     if (!toast) return;
@@ -142,6 +156,8 @@ export default function App() {
 
   const docRef = useRef(doc);
   docRef.current = doc;
+  const settingsRef = useRef(settings);
+  settingsRef.current = settings;
 
   const setArtwork = useCallback(
     (face: FaceKey, file: File | null) => {
@@ -222,7 +238,8 @@ export default function App() {
 
   const saveCurrentProject = useCallback(async (name: string) => {
     const thumbnail = viewportRef.current?.capturePNG(320) ?? '';
-    await saveProject(await toStoredProject(docRef.current, name, thumbnail));
+    const { backdrop, propMoves, bgColor, transparentBg } = settingsRef.current;
+    await saveProject(await toStoredProject(docRef.current, name, thumbnail, { backdrop, propMoves, bgColor, transparentBg }));
     setToast(`Saved "${name}".`);
   }, []);
 
@@ -235,6 +252,7 @@ export default function App() {
       });
       const next: EditorDoc = { ...project.doc, artwork };
       replace(next);
+      if (project.scene) setSettings((s) => ({ ...s, ...project.scene }));
       setDialog(null);
       setToast(`Opened "${project.name}".`);
     },
@@ -390,6 +408,7 @@ export default function App() {
                 color={doc.color ?? NEUTRAL_COLOR}
                 placement={doc.placement ?? DEFAULT_PLACEMENT}
                 settings={settings}
+                onPropMove={moveProp}
                 panMode={panMode}
                 viewOffsetPx={0}
               />

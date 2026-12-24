@@ -10,13 +10,16 @@ import {
   useRef,
   useState,
   type MutableRefObject,
+  type RefObject,
 } from 'react';
 import { Canvas, useFrame, useThree, type RootState } from '@react-three/fiber';
 import { Environment, OrbitControls } from '@react-three/drei';
 import * as THREE from 'three';
 import PackagingModel, { getModelLayout, usePrintTextures, useSceneTextures } from './PackagingModel';
-import FloorShadow, { KEY_LIGHT, type FloorShadowHandle } from './FloorShadow';
-import SceneBackdrop, { podiumSize } from './SceneBackdrop';
+import FloorShadow, { type FloorShadowHandle } from './FloorShadow';
+import SceneBackdrop from './SceneBackdrop';
+import { KEY_LIGHT } from '../lib/light';
+import { podiumSize } from '../lib/setBuilder';
 import { getBackdrop } from '../lib/backdrops';
 import StudioEnvironment from './StudioEnvironment';
 import { getLayout, placeInstances, type LayoutId } from '../constants/layouts';
@@ -74,13 +77,16 @@ interface Framing {
   radius: number;
 }
 
-function computeFraming(bounds: THREE.Box3, aspect: number, direction: Vec3): Framing {
+/** Sets are framed wider than a plain background, so the podium and props are in the picture. */
+const SET_ROOM = 1.3;
+
+function computeFraming(bounds: THREE.Box3, aspect: number, direction: Vec3, room = 1): Framing {
   const sphere = bounds.getBoundingSphere(new THREE.Sphere());
   const vFov = THREE.MathUtils.degToRad(FOV);
   // Use the narrower of the vertical/horizontal FOV so the scene fits either way.
   const hFov = 2 * Math.atan(Math.tan(vFov / 2) * aspect);
   const fov = Math.min(vFov, hFov);
-  const distance = (sphere.radius / Math.sin(fov / 2)) * 1.3;
+  const distance = (sphere.radius / Math.sin(fov / 2)) * 1.3 * room;
   const dir = new THREE.Vector3(...direction).normalize();
   return {
     target: sphere.center.clone(),
@@ -93,7 +99,18 @@ function computeFraming(bounds: THREE.Box3, aspect: number, direction: Vec3): Fr
  * Eases the camera + orbit target to a new framing whenever `framingKey` changes
  * (preset, size or layout switch, a view button, or reset), then hands control back to the user.
  */
-function CameraRig({ bounds, direction, framingKey }: { bounds: THREE.Box3; direction: Vec3; framingKey: string }) {
+function CameraRig({
+  bounds,
+  direction,
+  framingKey,
+  room,
+}: {
+  bounds: THREE.Box3;
+  direction: Vec3;
+  framingKey: string;
+  /** Extra distance, as a factor. */
+  room: number;
+}) {
   const camera = useThree((s) => s.camera);
   const controls = useThree((s) => s.controls) as unknown as OrbitControlsLike | null;
   const aspect = useThree((s) => s.size.width / Math.max(s.size.height, 1));
@@ -101,7 +118,7 @@ function CameraRig({ bounds, direction, framingKey }: { bounds: THREE.Box3; dire
   const progress = useRef(1);
 
   useEffect(() => {
-    goal.current = computeFraming(bounds, aspect, direction);
+    goal.current = computeFraming(bounds, aspect, direction, room);
     progress.current = 0;
     if (controls) {
       controls.minDistance = goal.current.radius * 0.6;
@@ -110,6 +127,23 @@ function CameraRig({ bounds, direction, framingKey }: { bounds: THREE.Box3; dire
     // Aspect changes alone should not yank the camera.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [framingKey, controls]);
+
+  // Entering or leaving a set only changes the distance; the angle stays as the user left it.
+  const lastRoom = useRef(room);
+  useEffect(() => {
+    if (!controls || lastRoom.current === room) return;
+    const factor = room / lastRoom.current;
+    lastRoom.current = room;
+    const moving = progress.current < 1 ? goal.current : null;
+    const target = (moving?.target ?? controls.target).clone();
+    const from = moving?.position ?? camera.position;
+    goal.current = {
+      target,
+      position: from.clone().sub(target).multiplyScalar(factor).add(target),
+      radius: goal.current?.radius ?? 1,
+    };
+    progress.current = 0;
+  }, [room, controls, camera]);
 
   useFrame((_, delta) => {
     if (!goal.current || progress.current >= 1 || !controls) return;
@@ -173,6 +207,9 @@ interface SceneContentProps {
   settings: ViewSettings;
   /** Space the model takes, including a raised lid. */
   bounds: THREE.Box3;
+  /** The same with the lid closed. */
+  restBounds: THREE.Box3;
+  rootRef: RefObject<THREE.Group | null>;
   onShadow: (handle: FloorShadowHandle) => () => void;
 }
 
@@ -190,6 +227,8 @@ function SceneContent({
   placement,
   settings,
   bounds,
+  restBounds,
+  rootRef,
   onShadow,
 }: SceneContentProps) {
   // Loaded once and shared by every instance in the layout.
@@ -198,7 +237,6 @@ function SceneContent({
   const textures = usePrintTextures(adjusted, preset, placement, baseColor, finish);
   const layout = useMemo(() => getModelLayout(preset), [preset]);
   const placed = useMemo(() => placeInstances(getLayout(layoutId), layout.size), [layoutId, layout.size]);
-  const rootRef = useRef<THREE.Group>(null);
 
   useFrame(() => {
     const anim = animationRef.current;
@@ -228,7 +266,8 @@ function SceneContent({
       mesh.receiveShadow = solid;
     });
   });
-  const podium = getBackdrop(settings.backdrop)?.podium;
+  const podium = getBackdrop(settings.backdrop)?.set?.podium;
+  const stand = podium && podium.style !== 'none' ? podiumSize(podium.style, restBounds) : null;
 
   return (
     <>
@@ -252,7 +291,10 @@ function SceneContent({
           target={rootRef}
           bounds={bounds}
           strength={settings.shadowOpacity}
-          clipRadius={podium ? podiumSize(bounds).radius : undefined}
+          clipRadius={stand?.radius}
+          clipSquare={stand?.square}
+          shadesItself
+          tint={podium && (stand ? podium.color : getBackdrop(settings.backdrop)?.set?.floor)}
           onReady={onShadow}
         />
       )}
@@ -316,16 +358,19 @@ export interface SceneViewportProps {
   color: ColorAdjust;
   placement: Placement;
   settings: ViewSettings;
+  /** A prop of the 3D scene was dragged to a new place. */
+  onPropMove: (index: number, shift: [number, number]) => void;
   panMode: boolean;
   /** Horizontal shift (px) of the image so the model centers beside floating panels. */
   viewOffsetPx: number;
 }
 
 const SceneViewport = forwardRef<SceneViewportHandle, SceneViewportProps>(function SceneViewport(
-  { preset, artwork, finish, baseColor, layoutId, open, labelShift, color, placement, settings, panMode, viewOffsetPx },
+  { preset, artwork, finish, baseColor, layoutId, open, labelShift, color, placement, settings, onPropMove, panMode, viewOffsetPx },
   ref,
 ) {
   const stateRef = useRef<RootState | null>(null);
+  const rootRef = useRef<THREE.Group>(null);
   const openRef = useRef(open);
   const animationRef = useRef<Animation | null>(null);
   const floorShadows = useRef(new Set<FloorShadowHandle>());
@@ -344,15 +389,16 @@ const SceneViewport = forwardRef<SceneViewportHandle, SceneViewportProps>(functi
   const layoutDef = getLayout(layoutId);
   // With the lid up, frame the raised lid too (it stands about one depth above the top).
   const lidUp = canOpen(preset) && open > 0.3;
+  const restBounds = useMemo(() => placeInstances(layoutDef, layout.size).bounds, [layoutDef, layout.size]);
   const bounds = useMemo(() => {
-    const b = placeInstances(layoutDef, layout.size).bounds.clone();
+    const b = restBounds.clone();
     // Lift-off lids rise by about their own box; hinged lids by one depth; drawers slide sideways.
     if (lidUp && preset.category === 'object') {
       if (preset.kind === 'sleeve-box') b.max.x += layout.size[0] * 0.5;
       else b.max.y += layout.size[1] * 0.8;
     } else if (lidUp) b.max.y += layout.size[2] * 0.9;
     return b;
-  }, [layoutDef, layout.size, lidUp, preset]);
+  }, [restBounds, layout.size, lidUp, preset]);
   const sizeKey = layout.size.map((n) => n.toFixed(3)).join('x');
 
   // A preset, size or layout change returns to the layout's default view.
@@ -466,6 +512,7 @@ const SceneViewport = forwardRef<SceneViewportHandle, SceneViewportProps>(functi
   );
 
   const intensity = settings.lightIntensity;
+  const set = getBackdrop(settings.backdrop)?.set;
 
   return (
     <Canvas
@@ -502,7 +549,12 @@ const SceneViewport = forwardRef<SceneViewportHandle, SceneViewportProps>(functi
 
       <SceneBackdrop
         backdropId={settings.backdrop}
-        bounds={bounds}
+        bounds={restBounds}
+        productRef={rootRef}
+        brightness={intensity}
+        panMode={panMode}
+        moves={settings.propMoves}
+        onMove={onPropMove}
         shadowStrength={settings.shadows ? settings.shadowOpacity : 0}
         onShadow={onShadow}
       />
@@ -520,6 +572,8 @@ const SceneViewport = forwardRef<SceneViewportHandle, SceneViewportProps>(functi
         placement={placement}
         settings={settings}
         bounds={bounds}
+        restBounds={restBounds}
+        rootRef={rootRef}
         onShadow={onShadow}
       />
 
@@ -539,7 +593,7 @@ const SceneViewport = forwardRef<SceneViewportHandle, SceneViewportProps>(functi
         touches={{ ONE: panMode ? THREE.TOUCH.PAN : THREE.TOUCH.ROTATE, TWO: THREE.TOUCH.DOLLY_PAN }}
         target={initial.target.toArray()}
       />
-      <CameraRig bounds={bounds} direction={direction} framingKey={framingKey} />
+      <CameraRig bounds={bounds} direction={direction} framingKey={framingKey} room={set ? SET_ROOM : 1} />
     </Canvas>
   );
 });

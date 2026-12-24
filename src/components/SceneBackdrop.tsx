@@ -1,32 +1,10 @@
-import { useEffect, useMemo, useRef } from 'react';
+import { useEffect, useMemo, useRef, type RefObject } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
 import FloorShadow, { type FloorShadowHandle } from './FloorShadow';
-import { floorCanvas, getBackdrop, renderBackdrop, type Backdrop } from '../lib/backdrops';
-
-/** Seamless studio paper: a floor that curves up into a wall behind the model (local −Z). */
-function sweepGeometry(width: number, front: number, radius: number, back: number, height: number) {
-  const profile: [number, number][] = []; // [y, z]
-  profile.push([0, front]);
-  profile.push([0, -back]);
-  for (let i = 1; i <= 16; i++) {
-    const a = (i / 16) * (Math.PI / 2);
-    profile.push([radius - Math.cos(a) * radius, -back - Math.sin(a) * radius]);
-  }
-  profile.push([height, -back - radius]);
-  const positions: number[] = [];
-  const indices: number[] = [];
-  profile.forEach(([y, z]) => positions.push(-width / 2, y, z, width / 2, y, z));
-  for (let i = 0; i < profile.length - 1; i++) {
-    const a = i * 2;
-    indices.push(a, a + 1, a + 2, a + 1, a + 3, a + 2);
-  }
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-  g.setIndex(indices);
-  g.computeVertexNormals();
-  return g;
-}
+import { getBackdrop, renderBackdrop, type Backdrop } from '../lib/backdrops';
+import { buildSet } from '../lib/setBuilder';
+import type { StudioSet } from '../lib/studioSets';
 
 function useBackgroundTexture(backdrop: Backdrop | null) {
   const scene = useThree((s) => s.scene);
@@ -51,113 +29,179 @@ function useBackgroundTexture(backdrop: Backdrop | null) {
   }, [scene, texture]);
 }
 
-/** Size of the podium for a model with these bounds. */
-export function podiumSize(bounds: THREE.Box3): { radius: number; height: number } {
-  const radius = Math.max(bounds.getBoundingSphere(new THREE.Sphere()).radius, 0.5);
-  const footprint = Math.max(bounds.max.x - bounds.min.x, bounds.max.z - bounds.min.z);
-  const diagonal = Math.hypot(bounds.max.x - bounds.min.x, bounds.max.z - bounds.min.z);
-  return { radius: Math.max(footprint * 0.62, diagonal * 0.59, radius * 0.75), height: radius * 0.32 };
+export type PropMoves = Record<number, [number, number]>;
+
+interface SetProps {
+  /** Space the closed product takes. */
+  bounds: THREE.Box3;
+  productRef: RefObject<THREE.Group | null>;
+  /** 0 hides the shadows of podium and props. */
+  shadowStrength: number;
+  brightness: number;
+  /** With the hand tool on, dragging moves the view, never a prop. */
+  panMode: boolean;
+  moves: PropMoves;
+  onMove: (index: number, shift: [number, number]) => void;
+  onShadow: (handle: FloorShadowHandle) => () => void;
 }
 
-export default function SceneBackdrop({
-  backdropId,
-  bounds,
-  shadowStrength,
-  onShadow,
-}: {
-  backdropId: string | null;
-  bounds: THREE.Box3;
-  /** 0 hides the podium's own shadow. */
-  shadowStrength: number;
-  onShadow: (handle: FloorShadowHandle) => () => void;
-}) {
-  const backdrop = getBackdrop(backdropId);
-  useBackgroundTexture(backdrop);
+/** The camera can swing this far to either side before the set turns along with it. */
+const FREE_TURN = THREE.MathUtils.degToRad(18);
+const POP_MS = 520;
 
-  const scene = useThree((s) => s.scene);
-  const radius = Math.max(bounds.getBoundingSphere(new THREE.Sphere()).radius, 0.5);
+/** A 3D studio set around the product. Props can be dragged over the floor. */
+function StudioSetView({ id, set, bounds, productRef, shadowStrength, brightness, panMode, moves, onMove, onShadow }: SetProps & { id: string; set: StudioSet }) {
+  const built = useMemo(() => buildSet(set, bounds), [set, bounds]);
+  useEffect(() => () => built.dispose(), [built]);
+  built.setBrightness(brightness);
+
+  const gl = useThree((s) => s.gl);
+  const camera = useThree((s) => s.camera);
+  const controls = useThree((s) => s.controls) as unknown as { target: THREE.Vector3; enabled: boolean } | null;
+  const rootRef = useRef<THREE.Group>(null);
+  const dragging = useRef<number | null>(null);
 
   useEffect(() => {
-    if (!backdrop?.fog) return;
-    scene.fog = new THREE.Fog(backdrop.fog, radius * 6, radius * 16);
-    return () => {
-      scene.fog = null;
-    };
-  }, [scene, backdrop, radius]);
+    built.pieces.forEach((_, i) => i !== dragging.current && built.movePiece(i, ...(moves[i] ?? [0, 0])));
+  }, [built, moves]);
 
-  const floorTexture = useMemo(() => {
-    if (!backdrop?.floor) return null;
-    const t = new THREE.CanvasTexture(floorCanvas(backdrop.floor.id, backdrop.floor.color));
-    t.colorSpace = THREE.SRGBColorSpace;
-    t.wrapS = t.wrapT = THREE.RepeatWrapping;
-    t.anisotropy = 8;
-    return t;
-  }, [backdrop]);
-  useEffect(() => () => floorTexture?.dispose(), [floorTexture]);
+  // The wall stays behind the product from every side, but small turns still show depth.
+  const turn = useRef<number | null>(null);
+  const appeared = useRef({ id: '', at: 0 });
+  useFrame(() => {
+    const target = controls?.target;
+    const yaw = Math.atan2(camera.position.x - (target?.x ?? 0), camera.position.z - (target?.z ?? 0));
+    if (turn.current === null) turn.current = yaw - THREE.MathUtils.clamp(yaw * 0.35, -FREE_TURN, FREE_TURN);
+    const away = Math.atan2(Math.sin(yaw - turn.current), Math.cos(yaw - turn.current));
+    if (Math.abs(away) > FREE_TURN) turn.current += away - Math.sign(away) * FREE_TURN;
+    built.group.rotation.y = turn.current;
+    built.updateTurn();
 
-  const floorSize = radius * 40;
-  if (floorTexture && backdrop?.floor) floorTexture.repeat.set(floorSize / backdrop.floor.tile, floorSize / backdrop.floor.tile);
-
-  const { radius: podiumR, height: podiumH } = useMemo(() => podiumSize(bounds), [bounds]);
-  const podiumRef = useRef<THREE.Group>(null);
-  const floorY = (backdrop?.podium ? -podiumH : 0) - 0.004;
-
-  const podiumBounds = useMemo(
-    () => new THREE.Box3(new THREE.Vector3(-podiumR * 1.8, floorY, -podiumR * 1.85), new THREE.Vector3(podiumR * 1.57, floorY + podiumH * 3.2, podiumR)),
-    [podiumR, podiumH, floorY],
-  );
-
-  // The sweep turns with the camera so the wall always sits behind the model.
-  const sweepRef = useRef<THREE.Group>(null);
-  const controls = useThree((s) => s.controls) as unknown as { target: THREE.Vector3 } | null;
-  useFrame(({ camera }) => {
-    const g = sweepRef.current;
-    if (!g) return;
-    const t = controls?.target ?? new THREE.Vector3();
-    g.rotation.y = Math.atan2(camera.position.x - t.x, camera.position.z - t.z);
+    // Props of a new scene rise into place one after the other.
+    if (appeared.current.id !== id) {
+      const calm = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      appeared.current = { id, at: calm ? -Infinity : performance.now() };
+    }
+    const age = performance.now() - appeared.current.at;
+    built.pieces.forEach((mesh, i) => {
+      const t = Math.min(Math.max((age - i * 60) / POP_MS, 0.001), 1);
+      const scale = mesh.userData.movable ? 1 - Math.pow(1 - t, 3) : 1;
+      mesh.scale.setScalar(built.unit * scale);
+    });
   });
-  const sweep = useMemo(
-    () => (backdrop?.sweep ? sweepGeometry(radius * 30, radius * 14, radius * 2.2, radius * 2.2, radius * 14) : null),
-    [backdrop, radius],
-  );
-  useEffect(() => () => sweep?.dispose(), [sweep]);
 
-  if (!backdrop || backdrop.kind !== 'scene') return null;
+  // Dragging listens before the orbit controls do, so a grabbed prop doesn't also turn the view.
+  const onMoveRef = useRef(onMove);
+  onMoveRef.current = onMove;
+  useEffect(() => {
+    if (!controls || panMode) return;
+    const el = gl.domElement;
+    const ray = new THREE.Raycaster();
+    const pointer = new THREE.Vector2();
+    const floor = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+    const spot = new THREE.Vector3();
+    const movable = built.pieces.filter((m) => m.userData.movable);
+
+    const aim = (e: PointerEvent) => {
+      const box = el.getBoundingClientRect();
+      pointer.set(((e.clientX - box.left) / box.width) * 2 - 1, 1 - ((e.clientY - box.top) / box.height) * 2);
+      ray.setFromCamera(pointer, camera);
+    };
+    /** The prop under the pointer, unless the product or podium is in front of it. */
+    const pick = (e: PointerEvent) => {
+      aim(e);
+      const hit = ray.intersectObjects(movable, false)[0];
+      if (!hit) return null;
+      const blockers = [productRef.current, built.podium].filter((o) => o !== null);
+      const blocked = ray.intersectObjects(blockers, true)[0];
+      return blocked && blocked.distance < hit.distance ? null : hit;
+    };
+
+    let drag: { index: number; pointerId: number; grab: THREE.Vector3; shift: [number, number] } | null = null;
+    /** Where the pointer meets the plane the prop was grabbed at, in the turned set. */
+    const onPlane = (): THREE.Vector3 | null => {
+      const hit = ray.ray.intersectPlane(floor, spot);
+      return hit && built.group.worldToLocal(hit.clone());
+    };
+
+    const down = (e: PointerEvent) => {
+      if (e.button !== 0 || !e.isPrimary) return;
+      const hit = pick(e);
+      if (!hit) return;
+      const mesh = hit.object as THREE.Mesh;
+      floor.constant = -hit.point.y;
+      const grab = onPlane();
+      if (!grab) return;
+      const home = mesh.userData.home as THREE.Vector3;
+      const shift: [number, number] = [(mesh.position.x - home.x) / built.unit, (mesh.position.z - home.z) / built.unit];
+      grab.x -= mesh.position.x;
+      grab.z -= mesh.position.z;
+      drag = { index: mesh.userData.index as number, pointerId: e.pointerId, grab, shift };
+      dragging.current = drag.index;
+      controls.enabled = false;
+      el.style.cursor = 'grabbing';
+    };
+    let hover = 0;
+    const move = (e: PointerEvent) => {
+      if (drag) {
+        if (e.pointerId !== drag.pointerId) return;
+        aim(e);
+        const at = onPlane();
+        if (!at) return;
+        const home = built.pieces[drag.index].userData.home as THREE.Vector3;
+        drag.shift = built.movePiece(drag.index, (at.x - drag.grab.x - home.x) / built.unit, (at.z - drag.grab.z - home.z) / built.unit);
+        return;
+      }
+      if (e.buttons || e.pointerType === 'touch' || e.target !== el) return;
+      cancelAnimationFrame(hover);
+      hover = requestAnimationFrame(() => {
+        el.style.cursor = pick(e) ? 'grab' : '';
+      });
+    };
+    const up = (e: PointerEvent) => {
+      if (!drag || e.pointerId !== drag.pointerId) return;
+      const { index, shift } = drag;
+      drag = null;
+      dragging.current = null;
+      controls.enabled = true;
+      el.style.cursor = 'grab';
+      onMoveRef.current(index, shift);
+    };
+
+    el.addEventListener('pointerdown', down, { capture: true });
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+    window.addEventListener('pointercancel', up);
+    return () => {
+      cancelAnimationFrame(hover);
+      el.removeEventListener('pointerdown', down, { capture: true });
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      window.removeEventListener('pointercancel', up);
+      el.style.cursor = '';
+      if (drag) {
+        dragging.current = null;
+        controls.enabled = true;
+      }
+    };
+  }, [built, camera, controls, gl, panMode, productRef]);
 
   return (
-    <group>
-      {backdrop.floor && floorTexture && (
-        <mesh position={[0, floorY, 0]} rotation={[-Math.PI / 2, 0, 0]}>
-          <planeGeometry args={[floorSize, floorSize]} />
-          <meshStandardMaterial map={floorTexture} roughness={backdrop.floor.roughness} metalness={0} />
-        </mesh>
+    <>
+      {shadowStrength > 0 && (
+        <FloorShadow target={rootRef} also={built.podium ? productRef : undefined} bounds={built.bounds} floorY={built.floorY - built.unit * 0.001} strength={shadowStrength * 0.9} tint={set.floor} onReady={onShadow} />
       )}
-      {backdrop.podium && shadowStrength > 0 && (
-        <FloorShadow target={podiumRef} bounds={podiumBounds} floorY={floorY} strength={shadowStrength} onReady={onShadow} />
-      )}
-      {backdrop.podium && (
-        <group ref={podiumRef}>
-          <mesh position={[0, -podiumH / 2, 0]}>
-            <cylinderGeometry args={[podiumR, podiumR, podiumH, 96]} />
-            <meshStandardMaterial color={backdrop.podium.colors[0]} roughness={0.85} />
-          </mesh>
-          <mesh position={[-podiumR * 1.25, floorY + podiumH * 1.6, -podiumR * 1.3]}>
-            <cylinderGeometry args={[podiumR * 0.55, podiumR * 0.55, podiumH * 3.2, 64]} />
-            <meshStandardMaterial color={backdrop.podium.colors[1]} roughness={0.85} />
-          </mesh>
-          <mesh position={[podiumR * 1.25, floorY + podiumR * 0.32, -podiumR * 0.4]}>
-            <sphereGeometry args={[podiumR * 0.32, 48, 32]} />
-            <meshStandardMaterial color={backdrop.podium.colors[1]} roughness={0.6} />
-          </mesh>
-        </group>
-      )}
-      {sweep && (
-        <group ref={sweepRef}>
-          <mesh geometry={sweep} position={[0, -0.004, 0]}>
-            <meshStandardMaterial color={backdrop.sweep} roughness={1} side={THREE.DoubleSide} />
-          </mesh>
-        </group>
-      )}
-    </group>
+      <group ref={rootRef}>
+        <primitive object={built.group} />
+        {built.podium && <primitive object={built.podium} />}
+      </group>
+    </>
   );
+}
+
+export default function SceneBackdrop({ backdropId, ...props }: SetProps & { backdropId: string | null }) {
+  const backdrop = getBackdrop(backdropId);
+  useBackgroundTexture(backdrop);
+  if (!backdrop?.set) return null;
+  return <StudioSetView id={backdrop.id} set={backdrop.set} {...props} />;
 }

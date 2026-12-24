@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, type RefObject } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
+import { KEY_LIGHT } from '../lib/light';
 
 /**
  * Ground shadow computed the way an offline renderer does it: for many points on the lights, the model's
@@ -11,8 +12,6 @@ import * as THREE from 'three';
  * Moving parts show a quick version each frame; once still, it refines to the final quality.
  */
 
-/** Where the key softbox stands, seen from the product. The directional light in the scene uses it too. */
-export const KEY_LIGHT = new THREE.Vector3(0.7, 0.95, 0.45).normalize();
 /** Half-size of the softbox, as the tangent of its angle: larger is softer. */
 const KEY_SIZE = 0.3;
 
@@ -120,6 +119,8 @@ const PLANE_FRAGMENT = /* glsl */ `
   uniform float uScale;
   uniform float uStrength;
   uniform float uClip;
+  uniform float uSquare;
+  uniform vec3 uTint;
   uniform float uTexel;
   varying vec2 vUv;
   void main() {
@@ -130,18 +131,20 @@ const PLANE_FRAGMENT = /* glsl */ `
       + texture2D(uSum, uv + vec2(0.0, uTexel)).rgb + texture2D(uSum, uv - vec2(0.0, uTexel)).rgb) * uScale;
     light /= 6.0;
     // Far from the contact the shadow is faint and very soft; the blurred copy hides the outlines of the
-    // single light directions it is made of.
+    // single light directions it is made of. Closer in, the darker of the two keeps the falloff even.
     vec3 soft = texture2D(uSoft, uv).rgb * uScale;
-    light = clamp(mix(light, soft, smoothstep(0.5, 0.8, light.g)), 0.0, 1.0);
+    light = clamp(mix(min(light, soft), soft, smoothstep(0.5, 0.8, light.g)), 0.0, 1.0);
     float r = length(vUv - 0.5) * 2.0;
-    float fade = (1.0 - smoothstep(0.7, 1.0, r)) * (1.0 - smoothstep(uClip - 0.004, uClip, r));
+    vec2 side = abs(vUv - 0.5) * 2.0;
+    float edge = mix(r, max(side.x, side.y), uSquare);
+    float fade = (1.0 - smoothstep(0.7, 1.0, r)) * (1.0 - smoothstep(uClip - 0.01, uClip, edge));
     vec3 dark = (1.0 - light) * uStrength * fade;
     // Dither, so the long soft falloff doesn't show steps.
     dark = max(dark + (fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453) - 0.5) / 255.0 * step(0.002, dark.g), 0.0);
     // Expressed as a color over the background, so transparent exports keep a real shadow.
     float alpha = max(dark.r, max(dark.g, dark.b));
-    // Premultiplied; shadows in a bright room are never pure black.
-    gl_FragColor = vec4((alpha - dark) + vec3(0.055, 0.05, 0.06) * alpha, alpha);
+    // Premultiplied.
+    gl_FragColor = vec4((alpha - dark) + uTint * alpha, alpha);
   }`;
 
 /** How much light one wall of this material lets through; null when it casts no shadow of its own. */
@@ -180,9 +183,9 @@ class Accumulator {
 
 const SOFT_OPTIONS = { depthBuffer: false, stencilBuffer: false, generateMipmaps: false, type: THREE.HalfFloatType };
 
-class ShadowBaker {
-  readonly quick = new Accumulator(QUICK_RESOLUTION);
-  readonly final = new Accumulator(FINAL_RESOLUTION);
+export class ShadowBaker {
+  readonly quick: Accumulator;
+  readonly final: Accumulator;
   /** A blurred copy of whichever average is shown. */
   readonly soft = new THREE.WebGLRenderTarget(SOFT_RESOLUTION, SOFT_RESOLUTION, SOFT_OPTIONS);
   private readonly half = new THREE.WebGLRenderTarget(SOFT_RESOLUTION, SOFT_RESOLUTION, SOFT_OPTIONS);
@@ -207,7 +210,9 @@ class ShadowBaker {
   private materials: THREE.ShaderMaterial[] = [];
   private signature = '';
 
-  constructor() {
+  constructor(quickResolution = QUICK_RESOLUTION, finalResolution = FINAL_RESOLUTION) {
+    this.quick = new Accumulator(quickResolution);
+    this.final = new Accumulator(finalResolution);
     this.screen = new THREE.Mesh(
       new THREE.PlaneGeometry(2, 2),
       new THREE.ShaderMaterial({
@@ -228,19 +233,20 @@ class ShadowBaker {
   }
 
   /** Copies the model's shapes. Returns true when anything changed since the last call. */
-  sync(root: THREE.Object3D, area: THREE.Vector4): boolean {
-    root.updateWorldMatrix(true, true);
+  sync(roots: THREE.Object3D[], area: THREE.Vector4): boolean {
+    for (const root of roots) root.updateWorldMatrix(true, true);
     const parts: { mesh: THREE.Mesh; passes: (THREE.Color | null)[] }[] = [];
     let signature = area.toArray().map((v) => v.toFixed(3)).join();
-    root.traverseVisible((o) => {
+    const add = (o: THREE.Object3D) => {
       const mesh = o as THREE.Mesh;
-      if (!mesh.isMesh) return;
+      if (!mesh.isMesh || mesh.userData.noFloorShadow) return;
       const list = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
       const passes = list.map(lightThrough);
       parts.push({ mesh, passes });
       signature += `|${mesh.geometry.id}${passes.map((p) => p?.getHexString() ?? '-').join()}`;
       for (const e of mesh.matrixWorld.elements) signature += e.toFixed(4);
-    });
+    };
+    for (const root of roots) root.traverseVisible(add);
     if (signature === this.signature) return false;
     this.signature = signature;
     this.shared.uArea.value.copy(area);
@@ -341,6 +347,44 @@ class ShadowBaker {
   }
 }
 
+/** Draws a baked shadow on a plane. */
+export function shadowMaterial(baker: ShadowBaker): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      uSum: { value: baker.quick.sum.texture },
+      uSoft: { value: baker.soft.texture },
+      uScale: { value: 1 },
+      uStrength: { value: 0.8 },
+      uClip: { value: 2 },
+      uSquare: { value: 0 },
+      uTint: { value: NEUTRAL_TINT.clone() },
+      uTexel: { value: 1 / baker.quick.resolution },
+    },
+    vertexShader: PLANE_VERTEX,
+    fragmentShader: PLANE_FRAGMENT,
+    transparent: true,
+    premultipliedAlpha: true,
+    depthWrite: false,
+    toneMapped: false,
+  });
+}
+
+/** Shadows in a bright room are never pure black. */
+const NEUTRAL_TINT = new THREE.Color(0.055, 0.05, 0.06);
+
+export function setTint(material: THREE.ShaderMaterial, tint?: string) {
+  const color = material.uniforms.uTint.value as THREE.Color;
+  if (tint) color.set(tint).multiplyScalar(0.3);
+  else color.copy(NEUTRAL_TINT);
+}
+
+/** Room for the footprint plus the shadow thrown by the height: centre x, centre z, half size, floor. */
+export function shadowArea(bounds: THREE.Box3, floorY: number): THREE.Vector4 {
+  const c = bounds.getCenter(new THREE.Vector3());
+  const s = bounds.getSize(new THREE.Vector3());
+  return new THREE.Vector4(c.x, c.z, Math.hypot(s.x, s.z) / 2 + s.y * 1.55, floorY);
+}
+
 export interface FloorShadowHandle {
   /** Finishes the shadow at final quality right away, for a still export. */
   finish: () => void;
@@ -348,19 +392,30 @@ export interface FloorShadowHandle {
 
 export default function FloorShadow({
   target,
+  also,
   bounds,
   strength,
   clipRadius,
+  clipSquare = false,
+  tint,
+  shadesItself = false,
   floorY = 0,
   onReady,
 }: {
   /** The model that casts the shadow. */
   target: RefObject<THREE.Object3D | null>;
+  /** Other objects that cast on the same floor. */
+  also?: RefObject<THREE.Object3D | null>;
   bounds: THREE.Box3;
   /** 0..1 darkness where no light arrives. */
   strength: number;
   /** Radius of the surface the model stands on, when it is not an endless floor. */
   clipRadius?: number;
+  clipSquare?: boolean;
+  /** Color of the surface, which its own bounced light gives to the shadow. */
+  tint?: string;
+  /** The target also has shadows on its own surfaces, which are redrawn when it changes. */
+  shadesItself?: boolean;
   /** Height of the surface that receives the shadow. */
   floorY?: number;
   /** Receives the handle on mount; returns the clean-up. */
@@ -370,47 +425,28 @@ export default function FloorShadow({
   const baker = useMemo(() => new ShadowBaker(), []);
   useEffect(() => () => baker.dispose(), [baker]);
 
-  // Room for the footprint plus the shadow thrown by the model's height.
-  const area = useMemo(() => {
-    const c = bounds.getCenter(new THREE.Vector3());
-    const s = bounds.getSize(new THREE.Vector3());
-    return new THREE.Vector4(c.x, c.z, Math.hypot(s.x, s.z) / 2 + s.y * 1.55, floorY);
-  }, [bounds, floorY]);
+  const area = useMemo(() => shadowArea(bounds, floorY), [bounds, floorY]);
 
   const material = useMemo(
-    () =>
-      new THREE.ShaderMaterial({
-        uniforms: {
-          uSum: { value: baker.quick.sum.texture },
-          uSoft: { value: baker.soft.texture },
-          uScale: { value: 1 },
-          uStrength: { value: strength },
-          uClip: { value: 2 },
-          uTexel: { value: 1 / QUICK_RESOLUTION },
-        },
-        vertexShader: PLANE_VERTEX,
-        fragmentShader: PLANE_FRAGMENT,
-        transparent: true,
-        premultipliedAlpha: true,
-        depthWrite: false,
-        toneMapped: false,
-      }),
-    [baker], // eslint-disable-line react-hooks/exhaustive-deps
+    () => shadowMaterial(baker),
+    [baker],
   );
   useEffect(() => () => material.dispose(), [material]);
   material.uniforms.uStrength.value = strength;
+  material.uniforms.uSquare.value = clipSquare ? 1 : 0;
+  setTint(material, tint);
   material.uniforms.uClip.value = clipRadius ? clipRadius / area.z : 2;
 
   const step = useRef((_finish: boolean, _slow?: boolean) => {});
   step.current = (finish, slow = false) => {
     if (!target.current) return;
     const { quick, final } = baker;
-    const changed = baker.sync(target.current, area);
+    const changed = baker.sync(also?.current ? [target.current, also.current] : [target.current], area);
     if (changed) {
       quick.count = final.count = 0;
       baker.bake(gl, quick, slow ? QUICK_SAMPLES / 4 : QUICK_SAMPLES);
       // The shadows on the model itself only need redrawing at the same moments.
-      gl.shadowMap.needsUpdate = true;
+      if (shadesItself) gl.shadowMap.needsUpdate = true;
     }
     const left = FINAL_SAMPLES - final.count;
     if (left > 0 && (finish || !changed)) baker.bake(gl, final, finish ? left : Math.min(left, slow ? SAMPLES_PER_FRAME / 4 : SAMPLES_PER_FRAME));

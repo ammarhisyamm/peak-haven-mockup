@@ -1,5 +1,9 @@
 import type { EditorDoc } from '../state/editor';
 import type { FaceKey } from '../constants/presets';
+import type { ViewSettings } from '../state/settings';
+
+/** The background a project was saved with. */
+type StoredScene = Pick<ViewSettings, 'backdrop' | 'propMoves' | 'bgColor' | 'transparentBg'>;
 
 /**
  * Saved projects in the browser's IndexedDB. Artwork is stored as Blobs (object URLs don't
@@ -13,6 +17,8 @@ export interface StoredProject {
   thumbnail: string;
   doc: Omit<EditorDoc, 'artwork'>;
   artwork: Partial<Record<FaceKey, Blob>>;
+  /** Missing in projects saved before scenes were kept. */
+  scene?: StoredScene;
 }
 
 const DB_NAME = 'peak-haven-mockups';
@@ -58,6 +64,7 @@ export async function toStoredProject(
   doc: EditorDoc,
   name: string,
   thumbnail: string,
+  scene: StoredScene,
   id: string = crypto.randomUUID(),
 ): Promise<StoredProject> {
   const { artwork, ...rest } = doc;
@@ -65,5 +72,5 @@ export async function toStoredProject(
   for (const [face, url] of Object.entries(artwork)) {
     if (url) blobs[face as FaceKey] = await (await fetch(url)).blob();
   }
-  return { id, name, updatedAt: Date.now(), thumbnail, doc: rest, artwork: blobs };
+  return { id, name, updatedAt: Date.now(), thumbnail, doc: rest, artwork: blobs, scene };
 }

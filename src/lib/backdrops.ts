@@ -1,7 +1,9 @@
+import { Random, SET_THEMES, generateSet, makePalette, type SetTheme, type StudioSet } from './studioSets';
+
 /**
- * Scene backdrops: gradients and patterns drawn behind the model, and realistic scenes that add
- * a textured floor (wood, marble, concrete...) or a podium. Everything is procedural (canvas),
- * so backdrops work offline and export at any resolution.
+ * Scene backdrops: gradients and patterns drawn behind the model, and 3D studio sets with a floor,
+ * a podium and props. Everything is procedural, so backdrops work offline, export at any resolution
+ * and can be generated: a generated backdrop is fully described by its id.
  */
 
 export type BackdropKind = 'gradient' | 'pattern' | 'scene';
@@ -13,12 +15,8 @@ export interface Backdrop {
   kind: BackdropKind;
   /** Draws the background (sky) for a canvas of the given size. */
   draw: (ctx: CanvasRenderingContext2D, w: number, h: number) => void;
-  /** Realistic scenes: textured floor, its tile size in world units, and the haze color it fades into. */
-  floor?: { id: FloorId; color: string; tile: number; roughness: number };
-  fog?: string;
-  podium?: { colors: [string, string] };
-  /** Seamless studio paper that curves up into a wall behind the model. */
-  sweep?: string;
+  /** 3D scenes: the studio set built around the model. */
+  set?: StudioSet;
 }
 
 /* ------------------------------------------------------------------ */
@@ -350,21 +348,28 @@ function sparkles(ctx: CanvasRenderingContext2D, w: number, h: number) {
   vignette(ctx, w, h, 0.35);
 }
 
+/** A 3D scene. Its flat background only shows past the edges of the set. */
+function scene(id: string, label: string, set: StudioSet): Backdrop {
+  return { id, label, kind: 'scene', draw: linear([set.wall, set.wall]), set };
+}
+
 export const BACKDROPS: Backdrop[] = [
   // MOQZUNO signature
   { id: 'g-moqzuno', label: 'Moqzuno glow', kind: 'gradient', draw: brandGlow },
   { id: 'p-moqzuno-lime', label: 'Lime squiggle', kind: 'pattern', draw: brandSquiggle('#151529', '#caff5c', 34) },
   { id: 'p-moqzuno-violet', label: 'Violet flow', kind: 'pattern', draw: brandSquiggle('#0d0d1d', '#7657ff', 52) },
   { id: 'p-moqzuno-spark', label: 'Sparkle grid', kind: 'pattern', draw: sparkles },
-  {
-    id: 's-moqzuno',
-    label: 'Moqzuno stage',
-    kind: 'scene',
-    draw: brandGlow,
-    floor: { id: 'plain', color: '#1d1d38', tile: 4, roughness: 0.35 },
-    fog: '#121226',
-    podium: { colors: ['#2a2a4d', '#7657ff'] },
-  },
+  scene('s-moqzuno', 'Moqzuno stage', {
+    wall: '#1f1f42',
+    floor: '#23234a',
+    gobo: 'none',
+    podium: { style: 'steps', color: '#3a3a72' },
+    pieces: [
+      { shape: 'disc', color: '#7657ff', size: 1.15, x: -0.35, z: -2.1, height: 1 },
+      { shape: 'cylinder', color: '#5b43c9', size: 0.3, height: 1.1, angle: -64, gap: 0.2 },
+      { shape: 'ball', color: '#caff5c', size: 0.2, angle: 98, gap: 0.18 },
+    ],
+  }),
 
   // Gradients
   { id: 'g-studio', label: 'Soft studio', kind: 'gradient', draw: radial('#ffffff', '#cfd6df') },
@@ -387,93 +392,185 @@ export const BACKDROPS: Backdrop[] = [
   { id: 'p-sunburst', label: 'Sunburst', kind: 'pattern', draw: pattern('#fdba74', PATTERNS.sunburst('#fed7aa')) },
   { id: 'p-memphis', label: 'Memphis', kind: 'pattern', draw: pattern('#f8fafc', PATTERNS.memphis(['#0ea5e9', '#f43f5e', '#facc15', '#111827'])) },
 
-  // Realistic scenes
-  {
-    id: 's-wood',
-    label: 'Wooden table',
-    kind: 'scene',
-    draw: linear(['#f6efe6', '#e8dccb', '#e8dccb'], 90),
-    floor: { id: 'wood', color: '#b07a4a', tile: 6, roughness: 0.6 },
-    fog: '#e8dccb',
-  },
-  {
-    id: 's-marble',
-    label: 'Marble',
-    kind: 'scene',
-    draw: linear(['#fbfcfd', '#eceef1', '#eceef1'], 90),
-    floor: { id: 'marble', color: '#ffffff', tile: 7, roughness: 0.25 },
-    fog: '#eceef1',
-  },
-  {
-    id: 's-concrete',
-    label: 'Concrete',
-    kind: 'scene',
-    draw: linear(['#ecebea', '#d5d2ce', '#d5d2ce'], 90),
-    floor: { id: 'concrete', color: '#bdb9b4', tile: 5, roughness: 0.95 },
-    fog: '#d5d2ce',
-  },
-  {
-    id: 's-linen',
-    label: 'Linen',
-    kind: 'scene',
-    draw: linear(['#fbf8f2', '#f1eadf', '#f1eadf'], 90),
-    floor: { id: 'linen', color: '#efe6d6', tile: 2, roughness: 1 },
-    fog: '#f1eadf',
-  },
-  {
-    id: 's-sand',
-    label: 'Beach',
-    kind: 'scene',
-    draw: linear(['#60a5fa', '#bfdbfe', '#f5ead2', '#f5ead2'], 90),
-    floor: { id: 'sand', color: '#e9d3a8', tile: 4, roughness: 1 },
-    fog: '#f5ead2',
-  },
-  {
-    id: 's-terrazzo',
-    label: 'Terrazzo floor',
-    kind: 'scene',
-    draw: linear(['#f9f6f2', '#eee6dc', '#eee6dc'], 90),
-    floor: { id: 'terrazzo', color: '#f1ebe3', tile: 4, roughness: 0.4 },
-    fog: '#eee6dc',
-  },
-  {
-    id: 's-podium-pink',
-    label: 'Pink podium',
-    kind: 'scene',
-    draw: linear(['#fdecef', '#f9cdd8', '#f9cdd8'], 90),
-    floor: { id: 'plain', color: '#f8c8d4', tile: 4, roughness: 0.9 },
-    fog: '#f9cdd8',
-    podium: { colors: ['#fbe4ea', '#f4b6c6'] },
-  },
-  {
-    id: 's-podium-sage',
-    label: 'Sage podium',
-    kind: 'scene',
-    draw: linear(['#eef3ed', '#cbdac7', '#cbdac7'], 90),
-    floor: { id: 'plain', color: '#c5d5c0', tile: 4, roughness: 0.9 },
-    fog: '#cbdac7',
-    podium: { colors: ['#e7efe5', '#a9c0a4'] },
-  },
-  {
-    id: 's-sweep',
-    label: 'Studio sweep',
-    kind: 'scene',
-    draw: linear(['#f1f3f6', '#e3e7ec', '#e3e7ec'], 90),
-    sweep: '#e6e9ee',
-    fog: '#e3e7ec',
-  },
-  {
-    id: 's-dark',
-    label: 'Dark studio',
-    kind: 'scene',
-    draw: radial('#3b4352', '#0b0f17', 0.35),
-    sweep: '#262c36',
-    fog: '#151a22',
-  },
+  // 3D scenes
+  scene('s-wood', 'Wooden table', {
+    wall: '#eadccb',
+    floor: '#e2cfb8',
+    surface: { id: 'wood', color: '#c89a6c', tile: 3.2 },
+    gobo: 'window',
+    podium: { style: 'none', color: '#ffffff' },
+    pieces: [
+      { shape: 'branch', color: '#f3ece2', accent: '#7f8f6b', size: 0.24, height: 2, angle: -62, gap: 0.35, seed: 5 },
+    ],
+  }),
+  scene('s-marble', 'Marble', {
+    wall: '#e9e7e4',
+    floor: '#efeeec',
+    surface: { id: 'marble', color: '#ffffff', tile: 4 },
+    gobo: 'window',
+    podium: { style: 'none', color: '#ffffff' },
+    pieces: [
+      { shape: 'arch', color: '#dcd7d0', size: 1.1, height: 2.6, x: -0.5, z: -2.2 },
+      { shape: 'ball', color: '#d9cdbf', size: 0.2, angle: 96, gap: 0.3 },
+    ],
+  }),
+  scene('s-concrete', 'Concrete', {
+    wall: '#d3cfca',
+    floor: '#d0ccc7',
+    surface: { id: 'concrete', color: '#cbc7c1', tile: 4 },
+    gobo: 'blinds',
+    podium: { style: 'block', color: '#dedad5' },
+    pieces: [
+      { shape: 'cube', color: '#c5c0ba', size: 0.32, height: 1.2, angle: -62, gap: 0.2 },
+    ],
+  }),
+  scene('s-linen', 'Linen', {
+    wall: '#efe7da',
+    floor: '#efe7da',
+    surface: { id: 'linen', color: '#efe6d8', tile: 0.9 },
+    gobo: 'leaves',
+    podium: { style: 'none', color: '#ffffff' },
+    pieces: [
+      { shape: 'curtain', color: '#f0e8dc', size: 9, height: 9, x: 0, z: -2.5, seed: 3 },
+    ],
+  }),
+  scene('s-sand', 'Beach', {
+    wall: '#cfe3ee',
+    floor: '#ecdcbf',
+    surface: { id: 'sand', color: '#ecd9b4', tile: 3 },
+    gobo: 'leaves',
+    podium: { style: 'none', color: '#ffffff' },
+    pieces: [
+      { shape: 'stone', color: '#d8c7ab', size: 0.32, angle: -68, gap: 0.35, seed: 3 },
+      { shape: 'stone', color: '#c9b79b', size: 0.15, angle: 104, gap: 0.3, seed: 8 },
+    ],
+  }),
+  scene('s-terrazzo', 'Terrazzo floor', {
+    wall: '#f1e6da',
+    floor: '#f1eae1',
+    surface: { id: 'terrazzo', color: '#f3ede5', tile: 2.2 },
+    gobo: 'none',
+    podium: { style: 'block', color: '#f8f3ec' },
+    pieces: [
+      { shape: 'arch', color: '#e3a58f', size: 1, height: 2.4, x: -0.4, z: -2.2 },
+      { shape: 'dome', color: '#9dbcaa', size: 0.26, angle: 98, gap: 0.2 },
+    ],
+  }),
+  scene('s-podium-pink', 'Pink podium', {
+    wall: '#f6cbd5',
+    floor: '#f8d3dc',
+    gobo: 'none',
+    podium: { style: 'disc', color: '#fcecf0' },
+    pieces: [
+      { shape: 'doorway', color: '#fae0e7', size: 1.35, height: 2.8, x: 0.1, z: -1.9 },
+      { shape: 'ball', color: '#ef9fb4', size: 0.24, angle: 98, gap: 0.15 },
+      { shape: 'cylinder', color: '#f3b3c3', size: 0.24, height: 0.7, angle: -96, gap: 0.2 },
+    ],
+  }),
+  scene('s-podium-sage', 'Sage podium', {
+    wall: '#c9d8c5',
+    floor: '#d0ddcc',
+    gobo: 'leaves',
+    podium: { style: 'disc', color: '#eaf1e8' },
+    pieces: [
+      { shape: 'branch', color: '#f0f3ec', accent: '#7d9a78', size: 0.24, height: 2, angle: -62, gap: 0.25, seed: 12 },
+      { shape: 'cairn', color: '#b3c6ae', size: 0.26, angle: 98, gap: 0.2, seed: 4 },
+    ],
+  }),
+  scene('s-sweep', 'Studio sweep', {
+    wall: '#e4e8ee',
+    floor: '#e9ecf1',
+    gobo: 'none',
+    podium: { style: 'none', color: '#ffffff' },
+    pieces: [],
+  }),
+  scene('s-dark', 'Dark studio', {
+    wall: '#2c323d',
+    floor: '#323945',
+    gobo: 'window',
+    podium: { style: 'none', color: '#ffffff' },
+    pieces: [],
+  }),
 ];
 
+/* ------------------------------------------------------------------ */
+/* Generated backdrops                                                */
+/* ------------------------------------------------------------------ */
+
+/** Large soft pools of color that run into each other. */
+function meshGradient(color: string, seed: number) {
+  const r = new Random(seed);
+  const p = makePalette(color, r, true);
+  const blobs = [p.pale, p.accent, p.deep, p.podium, p.accent].map((ink, i) => ({
+    ink,
+    x: r.range(-0.05, 1.05),
+    y: r.range(-0.05, 1.05),
+    size: r.range(0.45, 0.8),
+    alpha: i === 2 ? 0.55 : 0.75,
+  }));
+  return (ctx: CanvasRenderingContext2D, w: number, h: number) => {
+    ctx.fillStyle = p.wall;
+    ctx.fillRect(0, 0, w, h);
+    for (const { ink, x, y, size, alpha } of blobs) {
+      const g = ctx.createRadialGradient(x * w, y * h, 0, x * w, y * h, size * Math.max(w, h));
+      // Several stops along a smooth curve; a plain two-stop blob shows a bright core.
+      for (let i = 0; i <= 8; i++) {
+        const t = i / 8;
+        const a = Math.round(alpha * Math.pow(1 - t * t, 2) * 255);
+        g.addColorStop(t, `${ink}${a.toString(16).padStart(2, '0')}`);
+      }
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, w, h);
+    }
+  };
+}
+
+function generatedPattern(color: string, seed: number) {
+  const r = new Random(seed);
+  const p = makePalette(color, r);
+  const ink = r.pick([p.podium, p.deep, p.pale]);
+  const inks = [p.deep, p.accent, p.pale, p.podium];
+  return pattern(
+    p.wall,
+    r.pick([
+      () => PATTERNS.dots(ink),
+      () => PATTERNS.grid(ink),
+      () => PATTERNS.stripes(p.podium),
+      () => PATTERNS.checker(p.podium),
+      () => PATTERNS.waves(ink),
+      () => PATTERNS.confetti(inks),
+      () => PATTERNS.terrazzo(inks),
+      () => PATTERNS.sunburst(p.podium),
+      () => PATTERNS.memphis(inks),
+    ])(),
+  );
+}
+
+const GENERATED = /^new-(scene|gradient|pattern):(\w+):([0-9a-f]{6}):(\d+)$/;
+const generated = new Map<string, Backdrop>();
+
+/** The id of a generated backdrop. The same id gives the same picture every time. */
+export function generatedId(kind: BackdropKind, theme: SetTheme, color: string, seed: number): string {
+  return `new-${kind}:${theme}:${color.replace('#', '').toLowerCase()}:${seed}`;
+}
+
 export function getBackdrop(id: string | null): Backdrop | null {
-  return (id && BACKDROPS.find((b) => b.id === id)) || null;
+  if (!id) return null;
+  const known = BACKDROPS.find((b) => b.id === id) ?? generated.get(id);
+  if (known) return known;
+  const match = GENERATED.exec(id);
+  if (!match) return null;
+  const [, kind, theme, hex, seed] = match;
+  const color = `#${hex}`;
+  const themeInfo = SET_THEMES.find((t) => t.id === theme) ?? SET_THEMES[0];
+  const backdrop: Backdrop =
+    kind === 'scene'
+      ? scene(id, themeInfo.label, generateSet(themeInfo.id, color, Number(seed)))
+      : kind === 'gradient'
+        ? { id, label: 'New gradient', kind: 'gradient', draw: meshGradient(color, Number(seed)) }
+        : { id, label: 'New pattern', kind: 'pattern', draw: generatedPattern(color, Number(seed)) };
+  generated.set(id, backdrop);
+  return backdrop;
 }
 
 /** Renders a backdrop to a canvas of the given pixel size. */
@@ -496,7 +593,7 @@ export function floorCanvas(id: FloorId, base: string): HTMLCanvasElement {
   const key = `${id}:${base}`;
   const hit = floorCache.get(key);
   if (hit) return hit;
-  const size = 512;
+  const size = 1024;
   const canvas = document.createElement('canvas');
   canvas.width = canvas.height = size;
   const ctx = canvas.getContext('2d')!;
@@ -506,6 +603,7 @@ export function floorCanvas(id: FloorId, base: string): HTMLCanvasElement {
   const n2 = makeNoise(8, 2);
   const n3 = makeNoise(16, 3);
   const n4 = makeNoise(64, 4);
+  const fine = makeNoise(256, 5);
   const r = rng(9);
 
   for (let y = 0; y < size; y++) {
@@ -516,38 +614,39 @@ export function floorCanvas(id: FloorId, base: string): HTMLCanvasElement {
       let tint: [number, number, number] | null = null;
       switch (id) {
         case 'wood': {
-          // Planks along u, with grain rings bent by noise and a dark seam between boards.
+          // Planks along u; each has its own shade and long, faint grain.
           const planks = 4;
           const pv = v * planks;
           const plank = Math.floor(pv);
+          const edge = Math.min(pv - plank, 1 - (pv - plank));
           const pu = (u + plank * 0.37) % 1;
-          const seam = Math.min(pv - plank, 1 - (pv - plank)) < 0.012 ? 0.55 : 1;
-          const warp = fbm([n1, n2], pu, v) * 6;
-          const grain = 0.5 + 0.5 * Math.sin((v * planks * 18 + warp) * Math.PI * 2);
-          k = (0.78 + grain * 0.18 + n4(u, v) * 0.08) * seam * (0.92 + ((plank * 0.137) % 0.16));
+          const rings = 0.5 + 0.5 * Math.sin((pv * 5 + fbm([n1, n2], pu, v) * 5 + plank) * Math.PI * 2);
+          const fibre = fine(pu * 0.25, v) * 0.6 + n4(pu * 0.5, v * 2) * 0.4;
+          k = (0.9 + rings * 0.05 + (fibre - 0.5) * 0.12) * (0.96 + ((plank * 0.37) % 0.09)) * (0.72 + 0.28 * Math.min(edge / 0.018, 1));
           break;
         }
         case 'marble': {
-          const t = fbm([n1, n2, n3, n4], u, v);
-          const vein = Math.abs(Math.sin((u * 3 + v * 2 + t * 5) * Math.PI));
-          const dark = Math.pow(1 - vein, 14);
-          k = 0.97 - dark * 0.35 + (n3(u, v) - 0.5) * 0.04;
-          tint = [k * 248, k * 248, k * 250];
+          // Veins fade in and out and sit in soft grey clouds.
+          const t = fbm([n1, n1, n2, n3], u, v);
+          const line = Math.abs(Math.sin((u + v * 2 + t * 1.5) * Math.PI * 2));
+          const strength = Math.min(Math.max((n1(v, u) - 0.35) * 2.2, 0), 1);
+          const vein = (Math.pow(1 - line, 9) * 0.17 + Math.pow(1 - line, 2) * 0.05) * strength;
+          k = 0.965 - vein - Math.max(fbm([n1, n2], v, u) - 0.5, 0) * 0.1;
+          tint = [k * 250, k * 249, k * 248];
           break;
         }
         case 'concrete': {
-          k = 0.86 + (fbm([n2, n3, n4], u, v) - 0.5) * 0.3 + (r() - 0.5) * 0.06;
-          if (r() < 0.002) k *= 0.7;
+          k = 0.97 + (fbm([n2, n3, n4], u, v) - 0.5) * 0.12 + (fine(u, v) - 0.5) * 0.035;
           break;
         }
         case 'linen': {
-          const weave = Math.sin(u * Math.PI * 2 * 90) * Math.sin(v * Math.PI * 2 * 90);
-          k = 0.95 + weave * 0.03 + (n3(u, v) - 0.5) * 0.08 + (r() - 0.5) * 0.04;
+          const weave = Math.sin(u * Math.PI * 2 * 96) * Math.sin(v * Math.PI * 2 * 96);
+          k = 0.97 + weave * 0.03 + (fine(u, v * 0.25) - 0.5) * 0.04 + (fine(u * 0.25, v) - 0.5) * 0.04;
           break;
         }
         case 'sand': {
-          const ripple = Math.sin((v * 22 + fbm([n1, n2], u, v) * 3) * Math.PI * 2) * 0.03;
-          k = 0.95 + ripple + (r() - 0.5) * 0.12 + (n3(u, v) - 0.5) * 0.08;
+          const ripple = Math.sin((v * 9 + fbm([n1, n2], u, v) * 2.6) * Math.PI * 2) * 0.022;
+          k = 0.97 + ripple + (r() - 0.5) * 0.07 + (n3(u, v) - 0.5) * 0.04;
           break;
         }
         case 'terrazzo': {
@@ -569,7 +668,7 @@ export function floorCanvas(id: FloorId, base: string): HTMLCanvasElement {
   ctx.putImageData(img, 0, 0);
 
   if (id === 'terrazzo') {
-    const chips = ['#c0756a', '#7f9f8a', '#3f4258', '#d9b77c', '#ffffff'];
+    const chips = ['#dba596', '#a9c0b0', '#8d8f9f', '#e6cfa4', '#ffffff'];
     for (let i = 0; i < 900; i++) {
       const x = r() * size;
       const y = r() * size;
