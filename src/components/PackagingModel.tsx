@@ -97,8 +97,13 @@ function applySurface(material: THREE.MeshStandardMaterial, { map, baseColor, fi
   material.color.set(map ? '#ffffff' : (preset.baseColor ?? baseColor));
   material.roughness = preset.roughness;
   material.metalness = preset.metalness;
+  // Reflections from the studio environment: coated stock catches light, kraft and board do not.
+  material.envMapIntensity = ENV_REFLECTION[finish];
   if (before !== `${!!material.map}|${!!material.bumpMap}`) material.needsUpdate = true;
 }
+
+/** How strongly each finish reflects the environment (see applySurface). */
+const ENV_REFLECTION: Record<FinishId, number> = { matte: 0.5, glossy: 1.3, kraft: 0.3, corrugated: 0.25, metallic: 1.8 };
 
 /** Inside of an opened box: plain board in the finish's interior tone. */
 function applyInterior(material: THREE.MeshStandardMaterial, finish: FinishId) {

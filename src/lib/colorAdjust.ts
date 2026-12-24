@@ -118,3 +118,79 @@ export function adjustPixels(data: Uint8ClampedArray, a: ColorAdjust): void {
     data[i + 2] = Math.round(b * 255);
   }
 }
+
+/**
+ * Reads an artwork image and suggests corrections: fixes a dark or washed-out file, tones down
+ * over-saturated colour, and turns on the print preview when much of the art would exceed the ink limit.
+ */
+export async function suggestFromImage(url: string): Promise<{ adjust: ColorAdjust; notes: string[] }> {
+  const img = new Image();
+  img.src = url;
+  await img.decode();
+  const scale = Math.min(1, 256 / Math.max(img.naturalWidth, img.naturalHeight));
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.max(1, Math.round(img.naturalWidth * scale));
+  canvas.height = Math.max(1, Math.round(img.naturalHeight * scale));
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  if (!ctx) return { adjust: NEUTRAL_COLOR, notes: [] };
+  ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+  const { data } = ctx.getImageData(0, 0, canvas.width, canvas.height);
+
+  let sumL = 0;
+  let sumL2 = 0;
+  let sumS = 0;
+  let n = 0;
+  let overInk = 0;
+  for (let i = 0; i < data.length; i += 4) {
+    if (data[i + 3] < 128) continue;
+    const r = data[i] / 255;
+    const g = data[i + 1] / 255;
+    const b = data[i + 2] / 255;
+    const max = Math.max(r, g, b);
+    const min = Math.min(r, g, b);
+    const l = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    const s = max === 0 ? 0 : (max - min) / max;
+    sumL += l;
+    sumL2 += l * l;
+    sumS += s;
+    // Naive ink total from RGB -> CMYK: C+M+Y+K, out of 4.
+    const k = 1 - max;
+    const d = 1 - k;
+    const ink = d > 1e-6 ? (1 - r - k) / d + (1 - g - k) / d + (1 - b - k) / d + k : k;
+    if (ink > 2.8) overInk++;
+    n++;
+  }
+  if (n === 0) return { adjust: NEUTRAL_COLOR, notes: ['The image has no visible pixels.'] };
+
+  const mean = sumL / n;
+  const std = Math.sqrt(Math.max(0, sumL2 / n - mean * mean));
+  const meanSat = sumS / n;
+  const adjust: ColorAdjust = { ...NEUTRAL_COLOR };
+  const notes: string[] = [];
+
+  if (mean < 0.35) {
+    adjust.brightness = 15;
+    notes.push('Lifted brightness: the file is dark.');
+  } else if (mean > 0.75) {
+    adjust.brightness = -10;
+    notes.push('Lowered brightness: the file is very light.');
+  }
+  if (std < 0.15) {
+    adjust.contrast = 20;
+    notes.push('Added contrast: the file looks flat.');
+  } else if (std > 0.32) {
+    adjust.contrast = -8;
+    notes.push('Softened contrast: the file is very harsh.');
+  }
+  if (meanSat > 0.6) {
+    adjust.saturation = -12;
+    notes.push('Toned down saturation: colours are very vivid for print.');
+  }
+  if (overInk / n > 0.05) {
+    adjust.cmykPreview = true;
+    adjust.black = -5;
+    notes.push('Turned on the CMYK preview: a large share of the art is over the ink limit.');
+  }
+  if (notes.length === 0) notes.push('This file already looks balanced. No changes needed.');
+  return { adjust, notes };
+}

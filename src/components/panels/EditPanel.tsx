@@ -216,7 +216,11 @@ export default function EditPanel({
         </Field>
       </div>
 
-      <ColorControls value={color} onChange={onColor} />
+      <ColorControls
+        value={color}
+        onChange={onColor}
+        artworkUrl={artwork[mainFace] ?? artwork.front ?? artwork.label ?? artwork.back ?? null}
+      />
 
       <SectionLabel>Model</SectionLabel>
       <p className="flex items-center gap-1.5 text-sm text-muted-foreground">

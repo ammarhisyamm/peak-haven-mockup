@@ -2,7 +2,8 @@ import { Button } from '../ui/button';
 import { Label } from '../ui/label';
 import { Slider } from '../ui/slider';
 import { Switch } from '../ui/switch';
-import { NEUTRAL_COLOR, isNeutral, type ColorAdjust } from '../../lib/colorAdjust';
+import { useState } from 'react';
+import { NEUTRAL_COLOR, isNeutral, suggestFromImage, type ColorAdjust } from '../../lib/colorAdjust';
 import { Field, SectionLabel } from '../ui/controls';
 
 type NumericKey = Exclude<keyof ColorAdjust, 'cmykPreview'>;
@@ -24,11 +25,29 @@ const TONE: { key: NumericKey; label: string }[] = [
 export default function ColorControls({
   value,
   onChange,
+  artworkUrl,
 }: {
   value: ColorAdjust;
   onChange: (next: ColorAdjust) => void;
+  /** The uploaded artwork to analyse, if any. */
+  artworkUrl: string | null;
 }) {
+  const [notes, setNotes] = useState<string[]>([]);
+  const [busy, setBusy] = useState(false);
   const set = (patch: Partial<ColorAdjust>) => onChange({ ...value, ...patch });
+  const match = async () => {
+    if (!artworkUrl) return;
+    setBusy(true);
+    try {
+      const { adjust, notes: found } = await suggestFromImage(artworkUrl);
+      onChange(adjust);
+      setNotes(found);
+    } catch {
+      setNotes(['Could not read this file. Try a PNG or JPG.']);
+    } finally {
+      setBusy(false);
+    }
+  };
   const row = (key: NumericKey, label: string, swatch?: string) => (
     <div key={key} className="grid grid-cols-[5.5rem_1fr_3rem] items-center gap-3">
       <Label className="flex items-center gap-2 text-xs font-normal text-foreground/85">
@@ -60,6 +79,23 @@ export default function ColorControls({
       >
         Color
       </SectionLabel>
+      <Button
+        variant="outline"
+        size="sm"
+        className="mb-2.5 w-full"
+        disabled={!artworkUrl || busy}
+        onClick={match}
+        title={artworkUrl ? 'Read the uploaded file and set the corrections' : 'Upload artwork first'}
+      >
+        {busy ? 'Reading file…' : 'Match from file'}
+      </Button>
+      {notes.length > 0 && (
+        <ul className="mb-2.5 space-y-1 text-[11px] text-muted-foreground">
+          {notes.map((note) => (
+            <li key={note}>· {note}</li>
+          ))}
+        </ul>
+      )}
       <Field label="CMYK ink" hint="Shifts the ink of each plate. Positive adds ink, negative removes it.">
         <div className="space-y-2.5 pt-1.5">{INK.map((i) => row(i.key, i.label, i.swatch))}</div>
       </Field>
