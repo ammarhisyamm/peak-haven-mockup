@@ -25,6 +25,9 @@ const SAMPLES_PER_FRAME = 16;
 const SWAP_AT = 96;
 const QUICK_RESOLUTION = 512;
 const FINAL_RESOLUTION = 1024;
+const SOFT_RESOLUTION = 256;
+/** Reach of the blur for the faint outer shadow, as a share of the shadow's area. */
+const SOFT_REACH = 0.026;
 
 /** Evenly spread points in the unit square (Halton sequence). */
 function halton(i: number, base: number): number {
@@ -88,6 +91,22 @@ const SCREEN_VERTEX = /* glsl */ `
     gl_Position = vec4(position.xy, 0.0, 1.0);
   }`;
 
+const BLUR_FRAGMENT = /* glsl */ `
+  uniform sampler2D uMap;
+  uniform vec2 uStep;
+  varying vec2 vUv;
+  void main() {
+    vec3 sum = vec3(0.0);
+    float total = 0.0;
+    for (int i = -14; i <= 14; i++) {
+      float x = float(i) / 14.0;
+      float w = exp(-4.0 * x * x);
+      sum += texture2D(uMap, vUv + uStep * x).rgb * w;
+      total += w;
+    }
+    gl_FragColor = vec4(sum / total, 1.0);
+  }`;
+
 const PLANE_VERTEX = /* glsl */ `
   varying vec2 vUv;
   void main() {
@@ -97,6 +116,7 @@ const PLANE_VERTEX = /* glsl */ `
 
 const PLANE_FRAGMENT = /* glsl */ `
   uniform sampler2D uSum;
+  uniform sampler2D uSoft;
   uniform float uScale;
   uniform float uStrength;
   uniform float uClip;
@@ -106,16 +126,13 @@ const PLANE_FRAGMENT = /* glsl */ `
     // The projection looks down on the floor, so v runs against world z.
     vec2 uv = vec2(vUv.x, 1.0 - vUv.y);
     vec3 light = texture2D(uSum, uv).rgb * uScale;
-    // Far from the contact the shadow is faint and very soft, so average more of it: that hides the
-    // outlines of the single light directions it is made of.
-    float spread = mix(uTexel, 0.022, smoothstep(0.55, 0.9, light.g));
-    light *= 2.0;
-    for (int i = 0; i < 28; i++) {
-      float k = float(i) + 0.5;
-      float a = k * 2.39996;
-      light += texture2D(uSum, uv + vec2(cos(a), sin(a)) * sqrt(k / 28.0) * spread).rgb * uScale;
-    }
-    light = clamp(light / 30.0, 0.0, 1.0);
+    light = light * 2.0 + (texture2D(uSum, uv + vec2(uTexel, 0.0)).rgb + texture2D(uSum, uv - vec2(uTexel, 0.0)).rgb
+      + texture2D(uSum, uv + vec2(0.0, uTexel)).rgb + texture2D(uSum, uv - vec2(0.0, uTexel)).rgb) * uScale;
+    light /= 6.0;
+    // Far from the contact the shadow is faint and very soft; the blurred copy hides the outlines of the
+    // single light directions it is made of.
+    vec3 soft = texture2D(uSoft, uv).rgb * uScale;
+    light = clamp(mix(light, soft, smoothstep(0.5, 0.8, light.g)), 0.0, 1.0);
     float r = length(vUv - 0.5) * 2.0;
     float fade = (1.0 - smoothstep(0.7, 1.0, r)) * (1.0 - smoothstep(uClip - 0.004, uClip, r));
     vec3 dark = (1.0 - light) * uStrength * fade;
@@ -161,9 +178,22 @@ class Accumulator {
   }
 }
 
+const SOFT_OPTIONS = { depthBuffer: false, stencilBuffer: false, generateMipmaps: false, type: THREE.HalfFloatType };
+
 class ShadowBaker {
   readonly quick = new Accumulator(QUICK_RESOLUTION);
   readonly final = new Accumulator(FINAL_RESOLUTION);
+  /** A blurred copy of whichever average is shown. */
+  readonly soft = new THREE.WebGLRenderTarget(SOFT_RESOLUTION, SOFT_RESOLUTION, SOFT_OPTIONS);
+  private readonly half = new THREE.WebGLRenderTarget(SOFT_RESOLUTION, SOFT_RESOLUTION, SOFT_OPTIONS);
+  private readonly blurMaterial = new THREE.ShaderMaterial({
+    uniforms: { uMap: { value: null as THREE.Texture | null }, uStep: { value: new THREE.Vector2() } },
+    vertexShader: SCREEN_VERTEX,
+    fragmentShader: BLUR_FRAGMENT,
+    depthTest: false,
+    depthWrite: false,
+    toneMapped: false,
+  });
   private readonly scene = new THREE.Scene();
   private readonly camera = new THREE.Camera();
   private readonly screen: THREE.Mesh<THREE.PlaneGeometry, THREE.ShaderMaterial>;
@@ -281,7 +311,28 @@ class ShadowBaker {
     gl.autoClear = autoClear;
   }
 
+  /** Refreshes the blurred copy from `from`. */
+  blur(gl: THREE.WebGLRenderer, from: Accumulator) {
+    const target = gl.getRenderTarget();
+    const { uMap, uStep } = this.blurMaterial.uniforms;
+    const accumulate = this.screen.material;
+    this.screen.material = this.blurMaterial;
+    uMap.value = from.sum.texture;
+    uStep.value.set(SOFT_REACH, 0);
+    gl.setRenderTarget(this.half);
+    gl.render(this.screenScene, this.camera);
+    uMap.value = this.half.texture;
+    uStep.value.set(0, SOFT_REACH);
+    gl.setRenderTarget(this.soft);
+    gl.render(this.screenScene, this.camera);
+    this.screen.material = accumulate;
+    gl.setRenderTarget(target);
+  }
+
   dispose() {
+    this.soft.dispose();
+    this.half.dispose();
+    this.blurMaterial.dispose();
     this.quick.dispose();
     this.final.dispose();
     this.materials.forEach((m) => m.dispose());
@@ -331,6 +382,7 @@ export default function FloorShadow({
       new THREE.ShaderMaterial({
         uniforms: {
           uSum: { value: baker.quick.sum.texture },
+          uSoft: { value: baker.soft.texture },
           uScale: { value: 1 },
           uStrength: { value: strength },
           uClip: { value: 2 },
@@ -363,6 +415,7 @@ export default function FloorShadow({
     const left = FINAL_SAMPLES - final.count;
     if (left > 0 && (finish || !changed)) baker.bake(gl, final, finish ? left : Math.min(left, slow ? SAMPLES_PER_FRAME / 4 : SAMPLES_PER_FRAME));
     const shown = final.count >= SWAP_AT ? final : quick;
+    if (changed || left > 0) baker.blur(gl, shown);
     material.uniforms.uSum.value = shown.sum.texture;
     material.uniforms.uScale.value = shown.scale;
     material.uniforms.uTexel.value = 1 / shown.resolution;
