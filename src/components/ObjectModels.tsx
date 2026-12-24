@@ -16,6 +16,7 @@ import {
 } from '../lib/objectSpecs';
 import { mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { TextureMap } from './PackagingModel';
+import { TeeModel } from './TeeModel';
 
 /**
  * Generic object models: every shape is built by a pure function into a list of meshes
@@ -1120,6 +1121,10 @@ export function ObjectMesh({
 
   // The scene sizes objects by their bounds; wide-bodied lathe shapes are scaled to depth.
   const zScale = isLathe(kind) && w > 0 ? d / w : 1;
+
+  if (kind === 't-shirt') {
+    return <TeeModel size={size} baseColor={baseColor} finish={finish} front={front} back={back} />;
+  }
 
   return (
     // A phone case is about its back, so it faces the camera back-first.
