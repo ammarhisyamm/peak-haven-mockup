@@ -1,4 +1,4 @@
-import { useEffect, useMemo } from 'react';
+import { Suspense, useEffect, useMemo } from 'react';
 import * as THREE from 'three';
 import { FINISHES, type FinishId } from '../constants/presets';
 import { getFabricTexture } from '../lib/paperTexture';
@@ -16,7 +16,7 @@ import {
 } from '../lib/objectSpecs';
 import { mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { TextureMap } from './PackagingModel';
-import { TeeModel } from './TeeModel';
+import { GarmentModel, ModelBoundary, garmentModel } from './GarmentModel';
 
 /**
  * Generic object models: every shape is built by a pure function into a list of meshes
@@ -1081,19 +1081,35 @@ function aspectOf(tex: THREE.Texture | undefined): number | null {
   return img.width / img.height;
 }
 
-export function ObjectMesh({
-  kind,
-  size,
-  textures,
-  baseColor,
-  finish,
-}: {
+interface ObjectMeshProps {
   kind: ObjectKind;
   size: [number, number, number];
   textures: TextureMap;
   baseColor: string;
   finish: FinishId;
-}) {
+}
+
+export function ObjectMesh(props: ObjectMeshProps) {
+  const spec = garmentModel(props.kind);
+  if (!spec) return <BuiltObject {...props} />;
+  const { size, textures, baseColor, finish } = props;
+  return (
+    <ModelBoundary key={spec.url} fallback={<BuiltObject {...props} />}>
+      <Suspense fallback={null}>
+        <GarmentModel spec={spec} size={size} baseColor={baseColor} finish={finish} front={textures.front} back={textures.back} />
+      </Suspense>
+    </ModelBoundary>
+  );
+}
+
+/** Objects built from code: everything without a model file, and the fallback when a file can't load. */
+function BuiltObject({
+  kind,
+  size,
+  textures,
+  baseColor,
+  finish,
+}: ObjectMeshProps) {
   const [w, h, d] = size;
   const front = textures.front;
   const back = textures.back;
@@ -1121,10 +1137,6 @@ export function ObjectMesh({
 
   // The scene sizes objects by their bounds; wide-bodied lathe shapes are scaled to depth.
   const zScale = isLathe(kind) && w > 0 ? d / w : 1;
-
-  if (kind === 't-shirt') {
-    return <TeeModel size={size} baseColor={baseColor} finish={finish} front={front} back={back} />;
-  }
 
   return (
     // A phone case is about its back, so it faces the camera back-first.

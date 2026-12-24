@@ -156,16 +156,16 @@ const OBJECT_PRESETS: ObjectPreset[] = [
   obj('CB01', 'Bowl', 'Containers & Cups & Bowls', 'Bowl', 'bowl', round(160, 75), 'Ceramic bowl', '#ffffff'),
 
   // Apparel
-  obj('AT01', 'T-shirt', 'Apparel', 'T-shirt', 't-shirt', [600, 720, 40], 'Crew neck T-shirt', '#ffffff'),
-  obj('AT02', 'Black T-shirt', 'Apparel', 'Black T-shirt', 't-shirt', [600, 720, 40], 'Crew neck T-shirt', '#18181b'),
-  obj('AH01', 'Hoodie', 'Apparel', 'Hoodie', 'hoodie', [700, 760, 60], 'Pullover hoodie', '#9ca3af'),
-  obj('AP01', 'Polo Shirt', 'Apparel', 'Polo Shirt', 'polo', [600, 720, 40], 'Polo shirt', '#1e3a8a'),
-  obj('AC01', 'Baseball Cap', 'Apparel', 'Hat', 'hat', [190, 120, 270], 'Six-panel baseball cap', '#111827'),
-  obj('AS01', 'Sweatpants', 'Apparel', 'Sweatpants', 'sweatpants', [500, 1000, 40], 'Jogger sweatpants', '#4b5563'),
-  obj('AS02', 'Shorts', 'Apparel', 'Shorts', 'shorts', [520, 520, 40], 'Sport shorts', '#1f2937'),
-  obj('AK01', 'Tank Top', 'Apparel', 'Tank Top', 'tank-top', [520, 700, 30], 'Tank top', '#ffffff'),
-  obj('AA01', 'Apron', 'Apparel', 'Apron', 'apron', [600, 850, 20], 'Bib apron', '#78350f'),
-  obj('AB01', 'Tote Bag', 'Apparel', 'Accessories', 'tote-bag', [380, 560, 20], 'Canvas tote bag', '#f5f0e6'),
+  obj('AT01', 'T-shirt', 'Apparel', 'T-shirt', 't-shirt', [600, 720, 290], 'Crew neck T-shirt', '#ffffff'),
+  obj('AT02', 'Black T-shirt', 'Apparel', 'Black T-shirt', 't-shirt', [600, 720, 290], 'Crew neck T-shirt', '#18181b'),
+  obj('AH01', 'Hoodie', 'Apparel', 'Hoodie', 'hoodie', [620, 795, 325], 'Pullover hoodie', '#9ca3af'),
+  obj('AP01', 'Polo Shirt', 'Apparel', 'Polo Shirt', 'polo', [580, 760, 285], 'Polo shirt', '#1e3a8a'),
+  obj('AC01', 'Baseball Cap', 'Apparel', 'Hat', 'hat', [180, 157, 281], 'Six-panel baseball cap', '#111827'),
+  obj('AS01', 'Sweatpants', 'Apparel', 'Sweatpants', 'sweatpants', [385, 1040, 300], 'Jogger sweatpants', '#4b5563'),
+  obj('AS02', 'Shorts', 'Apparel', 'Shorts', 'shorts', [420, 500, 300], 'Sport shorts', '#1f2937'),
+  obj('AK01', 'Tank Top', 'Apparel', 'Tank Top', 'tank-top', [450, 722, 346], 'Tank top', '#ffffff'),
+  obj('AA01', 'Apron', 'Apparel', 'Apron', 'apron', [600, 860, 148], 'Bib apron', '#78350f'),
+  obj('AB01', 'Tote Bag', 'Apparel', 'Accessories', 'tote-bag', [380, 674, 121], 'Canvas tote bag', '#f5f0e6'),
 
   // Devices
   obj('DP01', 'Smartphone', 'Devices', 'iPhone', 'phone', [71.5, 147, 7.8], 'Smartphone, screen shows your artwork', '#e5e7eb'),
