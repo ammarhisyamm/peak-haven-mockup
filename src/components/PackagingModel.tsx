@@ -17,7 +17,9 @@ import {
   type SetPreset,
 } from '../constants/presets';
 import { buildDieline, sliceDielineTexture } from '../lib/dieline';
-import { getGrainTextures } from '../lib/paperTexture';
+import { applyCoat, makeGlass } from '../lib/materials';
+import { WALL_SLOTS, flapGeometry, lidGeometry, wallsGeometry } from '../lib/boxGeometry';
+import { getFluteTexture, getGrainTextures } from '../lib/paperTexture';
 import { FULL_WRAP, bottleParts, labelBand } from '../lib/shapes';
 import { ObjectMesh } from './ObjectModels';
 
@@ -97,28 +99,8 @@ function applySurface(material: THREE.MeshPhysicalMaterial, { map, baseColor, fi
   material.color.set(map ? '#ffffff' : (preset.baseColor ?? baseColor));
   material.roughness = preset.roughness;
   material.metalness = preset.metalness;
-  // Reflections from the studio environment: coated stock catches light, kraft and board do not.
-  material.envMapIntensity = ENV_REFLECTION[finish];
   applyCoat(material, finish);
   if (before !== `${!!material.map}|${!!material.bumpMap}|${material.clearcoat > 0}`) material.needsUpdate = true;
-}
-
-/** How strongly each finish reflects the environment (see applySurface). */
-const ENV_REFLECTION: Record<FinishId, number> = { matte: 0.5, glossy: 1.3, kraft: 0.3, corrugated: 0.25, metallic: 1.8 };
-
-/** Clearcoat: a varnish layer on top of the print. Glossy stock is coated, board and kraft are not. */
-const COAT: Record<FinishId, { clearcoat: number; roughness: number }> = {
-  matte: { clearcoat: 0.25, roughness: 0.5 },
-  glossy: { clearcoat: 0.9, roughness: 0.08 },
-  kraft: { clearcoat: 0, roughness: 0.9 },
-  corrugated: { clearcoat: 0, roughness: 0.95 },
-  metallic: { clearcoat: 0.6, roughness: 0.14 },
-};
-
-function applyCoat(material: THREE.MeshPhysicalMaterial, finish: FinishId) {
-  const coat = COAT[finish];
-  material.clearcoat = coat.clearcoat;
-  material.clearcoatRoughness = coat.roughness;
 }
 
 /** Inside of an opened box: plain board in the finish's interior tone. */
@@ -284,81 +266,115 @@ function useEasedOpen(openRef: MutableRefObject<number>, apply: (open: number) =
 }
 
 /**
- * Openable carton built from separate board panels: walls, bottom, a lid hinged at the back
- * edge and a tuck flap hinged at the lid's front edge. Outer faces carry the artwork in
- * Three.js BoxGeometry face order; edges and insides use the finish's interior board.
+ * Openable carton: four walls folded as one tube, a bottom, and a lid hinged at the back edge with a tuck
+ * flap at its front. Cartons also have dust flaps under the lid; corrugated mailers have side ears on it.
+ * Outer faces carry the artwork; insides and cut edges use the finish's plain board.
  */
 function PanelBox({
   size,
   thickness,
+  corrugated = false,
   textures,
   baseColor,
   finish,
   openRef,
-}: SurfaceProps & { size: [number, number, number]; thickness: number; openRef: MutableRefObject<number> }) {
+}: SurfaceProps & {
+  size: [number, number, number];
+  thickness: number;
+  corrugated?: boolean;
+  openRef: MutableRefObject<number>;
+}) {
   const [w, h, d] = size;
   const t = thickness;
-  const flapH = Math.min(d * 0.35, h * 0.4);
+  const flapH = corrugated ? h - 2.5 * t : Math.min(d * 0.35, h * 0.4);
+  const dustL = Math.min(w * 0.46, d * 0.6, h * 0.8);
 
   const geometries = useDisposable(() => {
+    const fold = Math.max(t * 1.3, Math.min(w, d) * 0.006);
     const g = {
-      front: new THREE.BoxGeometry(w, h - 2 * t, t),
-      back: new THREE.BoxGeometry(w, h - 2 * t, t),
-      right: new THREE.BoxGeometry(t, h - 2 * t, d - 2 * t),
-      left: new THREE.BoxGeometry(t, h - 2 * t, d - 2 * t),
-      bottom: new THREE.BoxGeometry(w, t, d),
-      lid: new THREE.BoxGeometry(w, t, d),
-      flap: new THREE.BoxGeometry(Math.max(w - 2.2 * t, t), flapH, t),
+      walls: wallsGeometry(w, h - t, d, t, fold),
+      bottom: new THREE.BoxGeometry(w - 2 * t, t, d - 2 * t),
+      lid: lidGeometry(w, d, t),
+      flap: flapGeometry(w - 2.6 * t, flapH, t, corrugated ? t * 2 : flapH * 0.35, corrugated ? t : 0),
+      dust: flapGeometry(d - 2.6 * t, dustL, t, dustL * 0.25, d * 0.04),
+      ear: flapGeometry(d * 0.8, flapH, t, flapH * 0.6, t),
     };
     return { ...g, dispose: () => Object.values(g).forEach((x) => x.dispose()) };
-  }, [w, h, d, t, flapH]);
+  }, [w, h, d, t, flapH, dustL, corrugated]);
 
   const faceMaterials = useMaterials(BOX_FACE_ORDER.length);
-  const [interior] = useMaterials(1);
-  const face = (f: BoxFace) => faceMaterials[BOX_FACE_ORDER.indexOf(f)];
+  const [interior, edge] = useMaterials(2);
 
-  const panelMaterials = useMemo(() => {
-    const I = interior;
+  const slots = useMemo(() => {
+    const face = (f: BoxFace) => faceMaterials[BOX_FACE_ORDER.indexOf(f)];
+    const walls: THREE.Material[] = [];
+    walls[WALL_SLOTS.front] = face('front');
+    walls[WALL_SLOTS.right] = face('right');
+    walls[WALL_SLOTS.back] = face('back');
+    walls[WALL_SLOTS.left] = face('left');
+    walls[WALL_SLOTS.inside] = interior;
+    walls[WALL_SLOTS.edge] = edge;
     return {
-      front: [I, I, I, I, face('front'), I],
-      back: [I, I, I, I, I, face('back')],
-      right: [face('right'), I, I, I, I, I],
-      left: [I, face('left'), I, I, I, I],
-      bottom: [I, I, I, face('bottom'), I, I],
-      lid: [I, I, face('top'), I, I, I],
-      flap: I,
+      walls,
+      bottom: [interior, interior, interior, face('bottom'), interior, interior],
+      lid: [face('top'), interior, edge],
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [faceMaterials, interior]);
+  }, [faceMaterials, interior, edge]);
 
   useEffect(() => {
     BOX_FACE_ORDER.forEach((f, i) => {
       applySurface(faceMaterials[i], { map: textures[f] ?? null, baseColor, finish });
     });
     applyInterior(interior, finish);
-  }, [faceMaterials, interior, textures, baseColor, finish]);
+    applyInterior(edge, finish);
+    if (corrugated) {
+      edge.map = getFluteTexture();
+      edge.bumpMap = null;
+      edge.needsUpdate = true;
+    }
+  }, [faceMaterials, interior, edge, textures, baseColor, finish, corrugated]);
 
   const lidRef = useRef<THREE.Group>(null);
   const flapRef = useRef<THREE.Group>(null);
+  const dustRefs = [useRef<THREE.Group>(null), useRef<THREE.Group>(null)];
   useEasedOpen(openRef, (open) => {
+    // The lid leads and the dust flaps follow, as when a carton is opened by hand.
     if (lidRef.current) lidRef.current.rotation.x = -open * LID_OPEN_ANGLE;
-    if (flapRef.current) flapRef.current.rotation.x = -open * Math.PI * 0.42;
+    if (flapRef.current) flapRef.current.rotation.x = -open * Math.PI * (corrugated ? 0.16 : 0.3);
+    const dust = THREE.MathUtils.smoothstep(open, 0.35, 1);
+    dustRefs.forEach((ref, i) => {
+      if (ref.current) ref.current.rotation.z = (i ? 1 : -1) * (Math.PI / 2 + dust * Math.PI * 0.68);
+    });
   });
 
   return (
     <group>
-      <mesh geometry={geometries.bottom} material={panelMaterials.bottom} position={[0, t / 2, 0]} />
-      <mesh geometry={geometries.front} material={panelMaterials.front} position={[0, h / 2, d / 2 - t / 2]} />
-      <mesh geometry={geometries.back} material={panelMaterials.back} position={[0, h / 2, -d / 2 + t / 2]} />
-      <mesh geometry={geometries.right} material={panelMaterials.right} position={[w / 2 - t / 2, h / 2, 0]} />
-      <mesh geometry={geometries.left} material={panelMaterials.left} position={[-w / 2 + t / 2, h / 2, 0]} />
+      <mesh geometry={geometries.bottom} material={slots.bottom} position={[0, t / 2, 0]} />
+      <mesh geometry={geometries.walls} material={slots.walls} />
+      {/* Dust flaps hinge on the side walls and lie under the closed lid. */}
+      {!corrugated &&
+        [1, -1].map((side, i) => (
+          <group key={side} ref={dustRefs[i]} position={[side * (w / 2 - 1.3 * t), h - 1.6 * t, 0]}>
+            <mesh geometry={geometries.dust} material={interior} rotation={[0, (side * Math.PI) / 2, 0]} />
+          </group>
+        ))}
       {/* Lid hinged on the back top edge. */}
       <group ref={lidRef} position={[0, h - t, -d / 2]}>
-        <mesh geometry={geometries.lid} material={panelMaterials.lid} position={[0, t / 2, d / 2]} />
+        <mesh geometry={geometries.lid} material={slots.lid} />
         {/* Tuck flap: hangs inside the front wall when closed, swings forward as the lid opens. */}
-        <group ref={flapRef} position={[0, 0, d - t]}>
-          <mesh geometry={geometries.flap} material={panelMaterials.flap} position={[0, -flapH / 2, -t / 2]} />
+        <group ref={flapRef} position={[0, 0, d - 1.15 * t]}>
+          <mesh geometry={geometries.flap} material={interior} />
         </group>
+        {corrugated &&
+          [1, -1].map((side) => (
+            <mesh
+              key={side}
+              geometry={geometries.ear}
+              material={interior}
+              position={[side * (w / 2 - 1.15 * t), 0, d / 2]}
+              rotation={[0, (side * Math.PI) / 2, 0]}
+            />
+          ))}
       </group>
     </group>
   );
@@ -531,34 +547,8 @@ function BottleMesh({
     () => new THREE.MeshPhysicalMaterial({ color: '#d5d9de', roughness: 0.3, metalness: 0.65 }),
     [],
   );
-  // Clear glass: transparent rather than transmissive, so exports keep a transparent background.
-  const glassMaterial = useDisposable(
-    () =>
-      new THREE.MeshPhysicalMaterial({
-        color: '#ffffff',
-        roughness: 0.04,
-        metalness: 0,
-        clearcoat: 1,
-        clearcoatRoughness: 0.04,
-        transparent: true,
-        opacity: 0.14,
-        depthWrite: false,
-        side: THREE.DoubleSide,
-        envMapIntensity: 1.6,
-      }),
-    [],
-  );
-  const liquidMaterial = useDisposable(
-    () =>
-      new THREE.MeshPhysicalMaterial({
-        color: '#eaf4ff',
-        roughness: 0.02,
-        transparent: true,
-        opacity: 0.16,
-        depthWrite: false,
-      }),
-    [],
-  );
+  const glassMaterial = useDisposable(() => makeGlass('#f4f9fc', 0.07), []);
+  const liquidMaterial = useDisposable(() => makeGlass('#dcecf7', 0.2, 0.15), []);
   const liquidHeight = bodyHeight * 0.62;
   const liquidGeometry = useDisposable(
     () => new THREE.CylinderGeometry(r * 0.9, r * 0.9, liquidHeight, 64),
@@ -707,13 +697,14 @@ export default function PackagingModel({ preset, textures, finish, baseColor, op
     case 'object': {
       const { width, height, depth } = preset.dimensions;
       const k = layout.unitsPerMm;
-      return <ObjectMesh key={preset.id} kind={preset.kind} size={[width * k, height * k, depth * k]} {...surface} />;
+      return <ObjectMesh key={preset.id} kind={preset.kind} size={[width * k, height * k, depth * k]} openRef={openRef} {...surface} />;
     }
     case 'box':
       return (
         <PanelBox
           key={preset.id}
           size={layout.size}
+          corrugated={preset.kind === 'mailer'}
           thickness={Math.max(boardThickness(preset) * layout.unitsPerMm, 0.004)}
           openRef={openRef}
           {...surface}

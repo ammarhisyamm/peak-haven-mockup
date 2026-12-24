@@ -1,4 +1,5 @@
-import { Suspense, useEffect, useMemo } from 'react';
+import { Suspense, useEffect, useMemo, useRef, type MutableRefObject } from 'react';
+import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 import { FINISHES, type FinishId } from '../constants/presets';
 import { getFabricTexture } from '../lib/paperTexture';
@@ -14,7 +15,10 @@ import {
   type MatName,
   type ObjectKind,
 } from '../lib/objectSpecs';
-import { mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { applyCoat, makeGlass } from '../lib/materials';
+import { mergeGeometries, mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { lidGeometry, wallsGeometry } from '../lib/boxGeometry';
+import { facets, filmBase, filmSide, prism, revolve, roundCorners, sideProfile, softBox, tube } from '../lib/objectGeometry';
 import type { TextureMap } from './PackagingModel';
 import { GarmentModel, ModelBoundary, garmentModel } from './GarmentModel';
 
@@ -29,10 +33,14 @@ type Vec3 = [number, number, number];
 interface MeshDesc {
   geometry: THREE.BufferGeometry;
   mat: MatName;
+  /** One material per geometry group, for folded board with a printed outside and a plain inside. */
+  mats?: MatName[];
   position?: Vec3;
   rotation?: Vec3;
   scale?: Vec3;
   renderOrder?: number;
+  /** How far this part moves when the object is fully open. */
+  open?: Vec3;
 }
 
 interface BuildContext {
@@ -42,6 +50,10 @@ interface BuildContext {
 }
 
 const EPS = 0.0015;
+
+/** Material slots for wallsGeometry and lidGeometry: printed outside, plain board inside and on the edges. */
+const WALL_MATS: MatName[] = ['body', 'body', 'body', 'body', 'interior', 'interior'];
+const LID_MATS: MatName[] = ['body', 'interior', 'interior'];
 
 /* ------------------------------------------------------------------ */
 /* Geometry helpers                                                   */
@@ -144,51 +156,41 @@ function fit(maxW: number, maxH: number, aspect: number | null): [number, number
   return a > maxW / maxH ? [maxW, maxW / a] : [maxH * a, maxH];
 }
 
-/** Flat sheet bulged into a pillow along Z by `bulge(u, v)` (0..1). */
-function pillow(w: number, h: number, depth: number, bulge: (u: number, v: number) => number, sign: 1 | -1) {
-  const g = new THREE.PlaneGeometry(w, h, 32, 40);
-  const pos = g.attributes.position;
-  for (let i = 0; i < pos.count; i++) {
-    const u = pos.getX(i) / w + 0.5;
-    const v = pos.getY(i) / h + 0.5;
-    const b = bulge(u, v);
-    pos.setX(i, pos.getX(i) * (1 - 0.05 * b));
-    pos.setZ(i, sign * (b * depth + depth * 0.012));
-  }
-  if (sign < 0) {
-    // Flip winding so the back side faces −Z.
-    const idx = g.index!;
-    for (let i = 0; i < idx.count; i += 3) {
-      const a = idx.getX(i + 1);
-      idx.setX(i + 1, idx.getX(i + 2));
-      idx.setX(i + 2, a);
-    }
-    // Mirror u so back artwork reads correctly from behind.
-    const uv = g.attributes.uv;
-    for (let i = 0; i < uv.count; i++) uv.setX(i, 1 - uv.getX(i));
-  }
-  g.computeVertexNormals();
-  return g;
-}
-
-function lathe(pts: [number, number][], r: number, H: number) {
-  return new THREE.LatheGeometry(
-    pts.map(([x, y]) => new THREE.Vector2(Math.max(x * r, 0), y * H)),
-    72,
-    Math.PI,
-    Math.PI * 2,
-  );
-}
+/** Default corner radius of revolved parts, as a fraction of the object's radius. */
+const PART_ROUND: Partial<Record<MatName, number>> = {
+  body: 0.3,
+  glass: 0.3,
+  glassGreen: 0.4,
+  glassAmber: 0.4,
+  clear: 0.3,
+  liquid: 0.25,
+  wax: 0.06,
+  cork: 0.06,
+};
 
 /* ------------------------------------------------------------------ */
 /* Builders                                                           */
 /* ------------------------------------------------------------------ */
 
+/** Outer radius of a set of outlines at height `y`, all as fractions. */
+function wallRadius(outlines: [number, number][][], y: number): number {
+  let max = 0;
+  for (const pts of outlines) {
+    for (let i = 1; i < pts.length; i++) {
+      const [xa, ya] = pts[i - 1];
+      const [xb, yb] = pts[i];
+      if (ya === yb || y < Math.min(ya, yb) || y > Math.max(ya, yb)) continue;
+      max = Math.max(max, xa + ((xb - xa) * (y - ya)) / (yb - ya));
+    }
+  }
+  return max;
+}
+
 function buildLathe(kind: LatheKind, w: number, h: number, ctx: BuildContext): MeshDesc[] {
   const spec = LATHE_SPECS[kind];
   const r = w / 2;
   const out: MeshDesc[] = spec.parts.map((p) => ({
-    geometry: lathe(p.pts, r, h),
+    geometry: revolve(p.pts.map(([x, y]) => [x * r, y * h]), (p.round ?? PART_ROUND[p.mat] ?? 0.05) * r, p.ribs),
     mat: p.mat,
     renderOrder: p.mat === 'liquid' || p.mat === 'wax' ? 1 : ['glass', 'clear', 'glassGreen', 'glassAmber'].includes(p.mat) ? 2 : 0,
   }));
@@ -196,14 +198,18 @@ function buildLathe(kind: LatheKind, w: number, h: number, ctx: BuildContext): M
   const label = spec.label;
   if (label && (label.always || ctx.frontAspect !== null)) {
     const bandH = (label.y1 - label.y0) * h;
-    const rMid = ((label.r0 + label.r1) / 2) * r;
+    // Follow the real wall, so the label neither sinks into it nor floats.
+    const walls = spec.parts.filter((p) => p.mat !== 'liquid' && p.mat !== 'wax').map((p) => p.pts);
+    const r0 = Math.max(label.r0, wallRadius(walls, label.y0)) * r;
+    const r1 = Math.max(label.r1, wallRadius(walls, label.y1)) * r;
+    const rMid = (r0 + r1) / 2;
     const full = Math.PI * 2 * 0.985;
     const arc =
       label.wrap === 'full' || ctx.frontAspect === null
         ? full
         : THREE.MathUtils.clamp((bandH * ctx.frontAspect) / rMid, 0.35, full);
     out.push({
-      geometry: cyl(label.r1 * r * 1.006 + 0.0008, label.r0 * r * 1.006 + 0.0008, bandH, 96, true, -arc / 2, arc),
+      geometry: cyl(r1 * 1.006 + 0.0008, r0 * 1.006 + 0.0008, bandH, 96, true, -arc / 2, arc),
       mat: 'art',
       position: [0, ((label.y0 + label.y1) / 2) * h, 0],
       renderOrder: 3,
@@ -213,25 +219,78 @@ function buildLathe(kind: LatheKind, w: number, h: number, ctx: BuildContext): M
   for (const extra of spec.extras ?? []) {
     switch (extra) {
       case 'mug-handle': {
-        const g = new THREE.TorusGeometry(h * 0.27, Math.max(r * 0.09, h * 0.045), 16, 40, Math.PI);
-        out.push({ geometry: g, mat: 'body', position: [r * 0.97, h * 0.52, 0], rotation: [0, 0, -Math.PI / 2] });
+        const g = tube(
+          [
+            [r * 0.9, h * 0.82, 0],
+            [r * 1.2, h * 0.84, 0],
+            [r * 1.52, h * 0.72, 0],
+            [r * 1.58, h * 0.5, 0],
+            [r * 1.42, h * 0.29, 0],
+            [r * 1.14, h * 0.2, 0],
+            [r * 0.9, h * 0.2, 0],
+          ],
+          h * 0.052,
+        );
+        // Handles are flatter than they are wide.
+        g.scale(1, 1, 1.45);
+        out.push({ geometry: g, mat: 'body' });
         break;
       }
       case 'trigger': {
-        out.push({ geometry: box(r * 0.55, h * 0.08, r * 1.5), mat: 'white', position: [0, h * 0.88, r * 0.35] });
-        out.push({ geometry: box(r * 0.5, h * 0.05, r * 0.6), mat: 'white', position: [0, h * 0.94, -r * 0.1] });
-        out.push({ geometry: cyl(r * 0.12, r * 0.14, r * 0.25, 20), mat: 'cap', position: [0, h * 0.88, r * 1.2], rotation: [Math.PI / 2, 0, 0] });
-        out.push({ geometry: box(r * 0.28, h * 0.14, r * 0.12), mat: 'cap', position: [0, h * 0.79, r * 0.72], rotation: [-0.25, 0, 0] });
+        const y = h * 0.8;
+        const at = (pts: [number, number][]): [number, number][] => pts.map(([z, dy]) => [z * r, y + dy * r]);
+        out.push({
+          geometry: sideProfile(
+            at([[-0.3, 0], [0.3, 0], [0.36, 0.5], [1.2, 0.72], [1.2, 1.12], [0.7, 1.3], [-0.35, 1.36], [-0.8, 1.18], [-0.85, 0.92], [-0.36, 0.7]]),
+            r * 0.56,
+            r * 0.14,
+            r * 0.07,
+          ),
+          mat: 'white',
+        });
+        out.push({
+          geometry: sideProfile(at([[0.4, 0.62], [0.74, 0.66], [0.8, 0.3], [1.04, -0.36], [0.92, -0.42], [0.62, 0.06], [0.46, 0.3]]), r * 0.34, r * 0.08, r * 0.05),
+          mat: 'cap',
+        });
+        out.push({ geometry: softBox(r * 0.4, r * 0.4, r * 0.24, r * 0.05), mat: 'cap', position: [0, y + r * 0.92, r * 1.28] });
         break;
       }
       case 'pump-head': {
-        out.push({ geometry: cyl(r * 0.24, r * 0.24, h * 0.06, 32), mat: 'white', position: [0, h * 0.93, 0] });
-        out.push({ geometry: box(r * 0.3, h * 0.035, r * 0.9), mat: 'white', position: [0, h * 0.95, r * 0.4] });
-        out.push({ geometry: cyl(r * 0.07, r * 0.07, r * 0.12, 16), mat: 'white', position: [0, h * 0.94, r * 0.86], rotation: [Math.PI / 2, 0, 0] });
+        out.push({
+          geometry: revolve([[0, h * 0.885], [r * 0.36, h * 0.885], [r * 0.4, h * 0.935], [r * 0.34, h * 0.965], [0, h * 0.97]], r * 0.08),
+          mat: 'white',
+        });
+        const y = h * 0.935;
+        out.push({
+          geometry: tube([[0, y, r * 0.1], [0, y + r * 0.03, r * 0.6], [0, y, r * 1.02], [0, y - r * 0.12, r * 1.2], [0, y - r * 0.24, r * 1.25]], r * 0.1),
+          mat: 'white',
+        });
+        break;
+      }
+      case 'can-tab': {
+        const y = h * 0.965;
+        const shape = new THREE.Shape(
+          roundCorners([[-0.13, -0.34], [0.13, -0.34], [0.17, 0.02], [0.1, 0.2], [-0.1, 0.2], [-0.17, 0.02]], 0.12, true).map(([x, z]) => new THREE.Vector2(x * r, z * r)),
+        );
+        const hole = new THREE.Path();
+        hole.absellipse(0, -r * 0.18, r * 0.09, r * 0.1, 0, Math.PI * 2, true);
+        shape.holes.push(hole);
+        const g = new THREE.ExtrudeGeometry(shape, { depth: r * 0.03, bevelEnabled: true, bevelSize: r * 0.012, bevelThickness: r * 0.012, bevelSegments: 2, curveSegments: 16 });
+        g.rotateX(-Math.PI / 2);
+        out.push({ geometry: g, mat: 'metal', position: [0, y + r * 0.02, 0] });
+        out.push({ geometry: cyl(r * 0.05, r * 0.06, r * 0.07, 20), mat: 'metal', position: [0, y + r * 0.03, -r * 0.06] });
+        // Scored opening.
+        out.push({ geometry: new THREE.TorusGeometry(r * 0.26, r * 0.008, 6, 48), mat: 'metal', position: [0, y + r * 0.003, -r * 0.36], rotation: [Math.PI / 2, 0, 0], scale: [0.85, 1, 1] });
+        break;
+      }
+      case 'ring-pull': {
+        const y = h * 0.965;
+        out.push({ geometry: new THREE.TorusGeometry(r * 0.2, r * 0.03, 10, 48), mat: 'metal', position: [0, y + r * 0.04, r * 0.3], rotation: [Math.PI / 2, 0, 0] });
+        out.push({ geometry: softBox(r * 0.16, r * 0.04, r * 0.24, r * 0.02), mat: 'metal', position: [0, y + r * 0.03, r * 0.62] });
         break;
       }
       case 'straw': {
-        out.push({ geometry: cyl(r * 0.07, r * 0.07, h * 0.42, 16), mat: 'white', position: [r * 0.12, h * 1.0, 0], rotation: [0, 0, -0.12] });
+        out.push({ geometry: cyl(r * 0.07, r * 0.07, h * 0.42, 24, true), mat: 'white', position: [r * 0.12, h * 1.0, 0], rotation: [0, 0, -0.12] });
         break;
       }
       case 'bucket-handle': {
@@ -470,10 +529,10 @@ function buildBook(w: number, h: number, d: number, _ctx: BuildContext, kind: 'b
   const inset = kind === 'magazine' ? 0 : h * 0.012;
   out.push({ geometry: box(w, h, ct), mat: 'body', position: [0, h / 2, d / 2 - ct / 2] });
   out.push({ geometry: box(w, h, ct), mat: 'body', position: [0, h / 2, -d / 2 + ct / 2] });
-  if (kind !== 'notebook') out.push({ geometry: box(ct, h, d), mat: 'body', position: [-w / 2 + ct / 2, h / 2, 0] });
+  if (kind !== 'notebook') out.push({ geometry: softBox(ct * 1.6, h, d, d * 0.12), mat: 'body', position: [-w / 2 - ct * 0.1, h / 2, 0] });
   out.push({ geometry: box(w - ct - inset, h - 2 * inset, d - 2 * ct), mat: 'paper', position: [ct / 2 - inset / 2, h / 2, 0] });
-  printedFace(out, w, h, [0, h / 2, d / 2 + EPS]);
-  printedFace(out, w, h, [0, h / 2, -d / 2 - EPS], [0, Math.PI, 0], true);
+  printedFace(out, w, h, [0, h / 2, d / 2 + EPS * 2]);
+  printedFace(out, w, h, [0, h / 2, -d / 2 - EPS * 2], [0, Math.PI, 0], true);
   if (kind === 'notebook') {
     const n = Math.max(8, Math.round(h / (w * 0.07)));
     for (let i = 0; i < n; i++) {
@@ -484,10 +543,47 @@ function buildBook(w: number, h: number, d: number, _ctx: BuildContext, kind: 'b
   return out;
 }
 
+/** Flat strap following a path in the YZ plane, `width` across x. */
+function bandGeometry(path: Vec3[], width: number, thickness: number): THREE.BufferGeometry {
+  const line = path.map(([, y, z]) => new THREE.Vector2(-z, y));
+  const inner: THREE.Vector2[] = [];
+  line.forEach((p, i) => {
+    const dir = line[Math.min(i + 1, line.length - 1)].clone().sub(line[Math.max(i - 1, 0)]).normalize();
+    inner.push(new THREE.Vector2(p.x - dir.y * thickness, p.y + dir.x * thickness));
+  });
+  const g = new THREE.ExtrudeGeometry(new THREE.Shape([...line, ...inner.reverse()]), {
+    depth: width - thickness * 0.5,
+    bevelEnabled: true,
+    bevelSize: thickness * 0.2,
+    bevelThickness: thickness * 0.25,
+    bevelSegments: 3,
+  });
+  g.translate(0, 0, -(width - thickness * 0.5) / 2);
+  g.rotateY(Math.PI / 2);
+  return g;
+}
+
+/** Thin ribbon along a path in the XY plane, `width` across z. */
+function ribbonStrip(path: Vec3[], width: number, closed: boolean): THREE.BufferGeometry {
+  const pts = new THREE.CatmullRomCurve3(path.map((p) => new THREE.Vector3(...p)), closed).getPoints(48);
+  const g = new THREE.PlaneGeometry(1, 1, pts.length - 1, 4);
+  const pos = g.attributes.position;
+  const n = pts.length;
+  for (let i = 0; i < pos.count; i++) {
+    const p = pts[i % n];
+    const v = Math.floor(i / n) / 4 - 0.5;
+    // Pinched at the knot, full at the end of the loop.
+    const pinch = 0.45 + 0.55 * Math.min(1, Math.abs(p.x) / (width * 1.2));
+    pos.setXYZ(i, p.x, p.y, p.z + v * width * pinch);
+  }
+  g.computeVertexNormals();
+  return g;
+}
+
 function buildDevice(kind: 'phone' | 'phone-case' | 'tablet' | 'watch', w: number, h: number, d: number, ctx: BuildContext): MeshDesc[] {
   const out: MeshDesc[] = [];
   const isWatch = kind === 'watch';
-  const yc = isWatch ? h * 1.3 : h / 2;
+  const yc = isWatch ? h * 0.86 : h / 2;
   const radius = w * (kind === 'tablet' ? 0.07 : isWatch ? 0.24 : 0.15);
   const frameMat: MatName = kind === 'phone-case' ? 'body' : 'metal';
   out.push({ geometry: slab(w, h, d, radius, d * 0.25), mat: frameMat, position: [0, yc, 0] });
@@ -518,10 +614,18 @@ function buildDevice(kind: 'phone' | 'phone-case' | 'tablet' | 'watch', w: numbe
       out.push({ geometry: cyl(cam * 0.17, cam * 0.17, d * 0.3, 32), mat: 'screen', position: [cx + lx * cam, cy + ly * cam, -d / 2 - d * 0.2], rotation: [Math.PI / 2, 0, 0] });
     }
   } else {
-    out.push({ geometry: cyl(w * 0.07, w * 0.07, w * 0.08, 24), mat: 'metal', position: [w / 2 + w * 0.03, yc + h * 0.15, 0], rotation: [0, 0, Math.PI / 2] });
-    for (const s of [-1, 1]) {
-      out.push({ geometry: slab(w * 0.8, h * 0.85, d * 0.4, w * 0.1, d * 0.1), mat: 'body', position: [0, yc + s * h * 0.88, -d * 0.35], rotation: [s * 0.35, 0, 0] });
+    out.push({ geometry: cyl(w * 0.075, w * 0.075, w * 0.07, 32), mat: 'metal', position: [w / 2 + w * 0.025, yc + h * 0.16, 0], rotation: [0, 0, Math.PI / 2] });
+    // One band that curves round behind the case, as if closed on a wrist.
+    const pts: Vec3[] = [];
+    const ry = h * 0.8;
+    const rz = h * 0.66;
+    for (let i = 0; i <= 48; i++) {
+      const a = 0.5 + ((Math.PI * 2 - 1) * i) / 48;
+      pts.push([0, yc + Math.sin(a) * ry, -rz + Math.cos(a) * rz]);
     }
+    out.push({ geometry: bandGeometry(pts, w * 0.62, d * 0.26), mat: 'body' });
+    // Centre the loop on the floor spot.
+    for (const m of out) m.position = [m.position?.[0] ?? 0, m.position?.[1] ?? 0, (m.position?.[2] ?? 0) + rz];
   }
   return out;
 }
@@ -562,22 +666,57 @@ function buildTent(w: number, h: number, d: number, _ctx: BuildContext, rings: b
 
 function buildComposite(kind: CompositeKind, w: number, h: number, d: number, ctx: BuildContext): MeshDesc[] {
   const out: MeshDesc[] = [];
-  const add = (geometry: THREE.BufferGeometry, mat: MatName, position?: Vec3, rotation?: Vec3, renderOrder?: number) =>
-    out.push({ geometry, mat, position, rotation, renderOrder });
+  const add = (geometry: THREE.BufferGeometry, mat: MatName, position?: Vec3, rotation?: Vec3, renderOrder?: number): MeshDesc => {
+    const part: MeshDesc = { geometry, mat, position, rotation, renderOrder };
+    out.push(part);
+    return part;
+  };
 
   switch (kind) {
-    case 'gift-box': {
-      const lidH = h * 0.28;
-      add(box(w * 0.97, h - lidH * 0.6, d * 0.97), 'body', [0, (h - lidH * 0.6) / 2, 0]);
-      add(box(w, lidH, d), 'body', [0, h - lidH / 2, 0]);
-      printedFace(out, w * 0.97, h - lidH, [0, (h - lidH) / 2, d * 0.485 + EPS], [0, 0, 0], false, 0, [0, 1, 0, (h - lidH) / h]);
-      printedFace(out, w, lidH, [0, h - lidH / 2, d / 2 + EPS], [0, 0, 0], false, 0, [0, 1, (h - lidH) / h, 1]);
+    case 'gift-box':
+    case 'lid-box': {
+      // Rigid board box: an open base and a lid that lifts straight up.
+      const lidH = h * 0.3;
+      const t = Math.max(Math.min(w, d) * 0.014, 0.012);
+      const lift: Vec3 = [0, h * 0.75, 0];
+      const bw = w - 2.4 * t;
+      const bd = d - 2.4 * t;
+      const baseH = h - 1.4 * t;
+      const fold = t * 0.7;
+      add(wallsGeometry(bw, baseH, bd, t, fold), 'body').mats = WALL_MATS;
+      add(box(bw - 2 * t, t, bd - 2 * t), 'interior', [0, t / 2, 0]);
+      Object.assign(add(wallsGeometry(w, lidH - t, d, t, fold), 'body', [0, h - lidH, 0]), { mats: WALL_MATS, open: lift });
+      Object.assign(add(lidGeometry(w, d, t), 'body', [0, h - t, -d / 2]), { mats: LID_MATS, open: lift });
+      const baseFace = h - lidH;
+      printedFace(out, bw - 2 * fold, baseFace, [0, baseFace / 2, bd / 2 + EPS], [0, 0, 0], false, 0, [0, 1, 0, baseFace / h]);
+      printedFace(out, w - 2 * fold, lidH - fold, [0, h - lidH + (lidH - fold) / 2, d / 2 + EPS], [0, 0, 0], false, 0, [0, 1, baseFace / h, 1 - fold / h]);
+      out[out.length - 1].open = lift;
       if (ctx.backAspect !== null) {
         const [pw, ph] = fit(w * 0.8, d * 0.8, ctx.backAspect);
-        add(artPlane(pw, ph), 'artBack', [0, h + EPS, 0], [-Math.PI / 2, 0, 0]);
+        add(artPlane(pw, ph), 'artBack', [0, h + EPS, 0], [-Math.PI / 2, 0, 0]).open = lift;
+      } else if (kind === 'gift-box') {
+        // Satin ribbon around the lid with a tied bow.
+        const rw = Math.min(w, d) * 0.085;
+        const rt = t * 0.25;
+        const ribbon = (g: THREE.BufferGeometry, p: Vec3, rot?: Vec3) => (add(g, 'ribbon', p, rot).open = lift);
+        ribbon(box(rw, rt, d + rt), [0, h + rt / 2, 0]);
+        ribbon(box(w + rt, rt, rw), [0, h + rt / 2 + EPS, 0]);
+        for (const s of [1, -1]) {
+          ribbon(box(rw, lidH, rt), [0, h - lidH / 2 + rt, (s * (d + rt)) / 2 + EPS]);
+          ribbon(box(rt, lidH, rw), [(s * (w + rt)) / 2 + EPS * s, h - lidH / 2 + rt, 0]);
+          const L = Math.min(w, d) * 0.24;
+          const loop: Vec3[] = [
+            [0, 0, 0],
+            [s * L * 0.45, L * 0.4, 0],
+            [s * L * 0.95, L * 0.42, 0],
+            [s * L * 1.05, L * 0.16, 0],
+            [s * L * 0.6, L * 0.04, 0],
+          ];
+          ribbon(ribbonStrip(loop, rw * 1.05, true), [0, h + rt * 2, 0], [0, s * 0.25, 0]);
+          ribbon(ribbonStrip([[0, L * 0.02, 0], [s * L * 0.4, L * 0.1, 0], [s * L * 0.75, L * 0.02, 0], [s * L * 1.05, L * 0.05, 0]], rw * 0.9, false), [0, h + rt * 2, 0], [0, s * -0.75, 0]);
+        }
+        ribbon(softBox(rw * 0.9, rw * 0.6, rw * 1.1, rw * 0.25), [0, h + rw * 0.28, 0]);
       }
-      // Ribbon.
-      add(box(w * 0.08, EPS * 4 + lidH * 0.02, d * 1.002), 'gold', [0, h + EPS, 0]);
       break;
     }
     case 'window-box': {
@@ -587,47 +726,114 @@ function buildComposite(kind: CompositeKind, w: number, h: number, d: number, ct
       shape.holes.push(roundedRectPath(new THREE.Path(), w * 0.62, h * 0.42, w * 0.06, 0, h * 0.06));
       add(shapeArt(shape, w, h), 'art', [0, h / 2, d / 2 + EPS]);
       add(new THREE.PlaneGeometry(w * 0.64, h * 0.44), 'clear', [0, h / 2 + h * 0.06, d / 2 - EPS], undefined, 2);
-      add(box(w * 0.55, h * 0.8, d * 0.45), 'white', [0, h * 0.41, -d * 0.12]);
+      // The product seen through the window.
+      const pr = Math.min(w * 0.26, d * 0.4);
+      add(revolve([[0, 0], [pr, 0], [pr, h * 0.56], [pr * 0.5, h * 0.64], [0, h * 0.64]], pr * 0.35), 'white', [0, h * 0.015, -d * 0.05]);
+      add(revolve([[0, h * 0.64], [pr * 0.62, h * 0.64], [pr * 0.62, h * 0.8], [0, h * 0.8]], pr * 0.06), 'gold', [0, h * 0.015, -d * 0.05]);
       break;
     }
     case 'handle-box': {
-      add(box(w, h * 0.7, d), 'body', [0, h * 0.35, 0]);
-      printedFace(out, w, h * 0.7, [0, h * 0.35, d / 2 + EPS]);
-      const handle = roundedRectShape(w * 0.7, h * 0.3, w * 0.04, 0, h * 0.85);
-      handle.holes.push(roundedRectPath(new THREE.Path(), w * 0.32, h * 0.08, h * 0.04, 0, h * 0.9));
-      const g = new THREE.ExtrudeGeometry(handle, { depth: d * 0.04, bevelEnabled: false });
-      g.translate(0, 0, -d * 0.02);
+      // Gable carton: straight walls, a sloped roof with folded-in gussets, and a carry handle on the ridge.
+      const y0 = h * 0.6;
+      const y1 = h * 0.82;
+      const t = Math.max(d * 0.022, 0.012);
+      const hw = w / 2;
+      const hd = d / 2;
+      const fold = Math.min(w, d) * 0.012;
+      add(wallsGeometry(w, y0, d, t * 0.4, fold), 'body');
+      add(box(w * 0.98, t * 0.3, d * 0.98), 'body', [0, t * 0.15, 0]);
+      const roof: Vec3[][] = [];
+      for (const s of [1, -1]) {
+        const a: Vec3 = [-hw * s, y0, hd * s];
+        const b: Vec3 = [hw * s, y0, hd * s];
+        roof.push([a, b, [hw * s, y1, t * s], [-hw * s, y1, t * s]]);
+        // Gusset: each side folds inward along its middle.
+        const apex: Vec3 = [s * (hw - d * 0.3), y0 + (y1 - y0) * 0.52, 0];
+        const f: Vec3 = [s * hw, y0, s * hd];
+        const k: Vec3 = [s * hw, y0, -s * hd];
+        roof.push([f, k, apex], [[s * hw, y1, s * t], f, apex], [k, [s * hw, y1, -s * t], apex]);
+      }
+      add(facets(roof), 'body');
+      const fin = new THREE.Shape(
+        roundCorners([[-hw, y1], [hw, y1], [hw * 0.9, h * 0.9], [hw * 0.62, h], [-hw * 0.62, h], [-hw * 0.9, h * 0.9]], h * 0.03, true).map(([x, y]) => new THREE.Vector2(x, y)),
+      );
+      fin.holes.push(roundedRectPath(new THREE.Path(), w * 0.36, h * 0.07, h * 0.035, 0, h * 0.925));
+      const g = new THREE.ExtrudeGeometry(fin, { depth: t * 1.6, bevelEnabled: false, curveSegments: 16 });
+      g.translate(0, 0, -t * 0.8);
       add(g, 'body');
+      printedFace(out, w - 2 * fold, y0, [0, y0 / 2, hd + EPS]);
+      printedFace(out, w - 2 * fold, y0, [0, y0 / 2, -hd - EPS], [0, Math.PI, 0], true);
       break;
     }
     case 'hanging-box': {
-      const tabH = h * 0.16;
+      const tabH = h * 0.17;
       const bodyH = h - tabH;
-      add(box(w, bodyH, d), 'body', [0, bodyH / 2, 0]);
-      printedFace(out, w, bodyH, [0, bodyH / 2, d / 2 + EPS]);
-      const tab = roundedRectShape(w * 0.7, tabH, tabH * 0.2, 0, bodyH + tabH / 2);
+      const t = Math.max(d * 0.03, 0.012);
+      const fold = Math.min(w, d) * 0.03;
+      add(softBox(w, bodyH, d, fold), 'body', [0, bodyH / 2, 0]);
+      printedFace(out, w - 2 * fold, bodyH - 2 * fold, [0, bodyH / 2, d / 2 + EPS]);
+      printedFace(out, w - 2 * fold, bodyH - 2 * fold, [0, bodyH / 2, -d / 2 - EPS], [0, Math.PI, 0], true);
+      // The hang tab continues the back panel and carries a euro slot.
+      const tab = new THREE.Shape();
+      const c = tabH * 0.35;
+      tab.moveTo(-w / 2 + fold, bodyH - fold * 2);
+      tab.lineTo(w / 2 - fold, bodyH - fold * 2);
+      tab.lineTo(w / 2 - fold, h - c);
+      tab.quadraticCurveTo(w / 2 - fold, h, w / 2 - fold - c, h);
+      tab.lineTo(-w / 2 + fold + c, h);
+      tab.quadraticCurveTo(-w / 2 + fold, h, -w / 2 + fold, h - c);
+      const y = bodyH + tabH * 0.45;
+      const sw = w * 0.24;
+      const sh = tabH * 0.09;
+      const dome = w * 0.075;
       const slot = new THREE.Path();
-      slot.absellipse(0, bodyH + tabH * 0.55, w * 0.12, tabH * 0.18, 0, Math.PI * 2, false, 0);
+      slot.moveTo(-sw, y - sh);
+      slot.lineTo(sw, y - sh);
+      slot.absarc(sw, y, sh, -Math.PI / 2, Math.PI / 2, false);
+      slot.lineTo(dome, y + sh);
+      slot.absarc(0, y + sh, dome, 0, Math.PI, false);
+      slot.lineTo(-sw, y + sh);
+      slot.absarc(-sw, y, sh, Math.PI / 2, Math.PI * 1.5, false);
       tab.holes.push(slot);
-      const g = new THREE.ExtrudeGeometry(tab, { depth: d * 0.04, bevelEnabled: false });
+      const g = new THREE.ExtrudeGeometry(tab, { depth: t, bevelEnabled: false, curveSegments: 16 });
       g.translate(0, 0, -d / 2);
       add(g, 'body');
       break;
     }
     case 'hex-box': {
-      const r = Math.min(w, d) / 2;
-      const lidH = h * 0.22;
-      add(cyl(r, r, h - lidH * 0.5, 6, false, Math.PI / 6), 'body', [0, (h - lidH * 0.5) / 2, 0]);
-      add(cyl(r * 1.04, r * 1.04, lidH, 6, false, Math.PI / 6), 'body', [0, h - lidH / 2, 0]);
+      const r = Math.min(w, d) / 2 / 1.03;
+      const t = r * 0.035;
+      const lidH = h * 0.26;
+      const lift: Vec3 = [0, h * 0.7, 0];
+      const baseH = h - t * 1.5;
+      const ring = (ro: number, ri: number) => {
+        const g = new THREE.RingGeometry(ri, ro, 6, 1, 0);
+        g.rotateX(-Math.PI / 2);
+        return g;
+      };
+      add(prism(r, baseH, 6, true), 'body', [0, baseH / 2, 0]);
+      add(prism(r - t, baseH, 6, true), 'interior', [0, baseH / 2, 0]);
+      add(prism(r - t * 0.5, t, 6), 'interior', [0, t / 2, 0]);
+      add(ring(r, r - t), 'interior', [0, baseH, 0]);
+      add(prism(r * 1.035, lidH, 6, true), 'body', [0, h - lidH / 2, 0]).open = lift;
+      add(prism(r * 1.035, t, 6), 'body', [0, h - t / 2, 0]).open = lift;
       // Flat front face (side length = r), apothem r·cos30.
       const apo = r * Math.cos(Math.PI / 6);
-      printedFace(out, r * 0.98, h - lidH, [0, (h - lidH) / 2, apo + EPS]);
+      printedFace(out, r * 0.99, h - lidH, [0, (h - lidH) / 2, apo + EPS], [0, 0, 0], false, 0, [0, 1, 0, 1 - lidH / h]);
+      printedFace(out, r * 1.02, lidH * 0.99, [0, h - lidH / 2, apo * 1.035 + EPS], [0, 0, 0], false, 0, [0, 1, 1 - lidH / h, 1]);
+      out[out.length - 1].open = lift;
       break;
     }
     case 'clear-box': {
-      add(box(w, h, d), 'clear', [0, h / 2, 0], undefined, 2);
-      add(box(w * 0.96, h * 0.04, d * 0.96), 'white', [0, h * 0.02, 0]);
-      add(box(w * 0.5, h * 0.7, d * 0.4), 'body', [0, h * 0.39, 0]);
+      add(softBox(w, h, d, w * 0.02), 'clear', [0, h / 2, 0], undefined, 2);
+      // Folded edges of the plastic sheet catch the light.
+      for (const x of [-1, 1]) {
+        for (const z of [-1, 1]) add(cyl(w * 0.006, w * 0.006, h * 0.98, 8), 'clear', [(x * w) / 2, h / 2, (z * d) / 2], undefined, 2);
+      }
+      add(box(w * 0.96, h * 0.03, d * 0.96), 'white', [0, h * 0.015, 0]);
+      const pr = Math.min(w, d) * 0.36;
+      add(revolve([[0, 0], [pr, 0], [pr, h * 0.44], [0, h * 0.44]], pr * 0.2), 'body', [0, h * 0.032, 0]);
+      add(revolve([[0, h * 0.44], [pr * 1.03, h * 0.44], [pr * 1.03, h * 0.66], [0, h * 0.66]], pr * 0.06), 'gold', [0, h * 0.032, 0]);
       if (ctx.frontAspect !== null) {
         const [pw, ph] = fit(w * 0.8, h * 0.5, ctx.frontAspect);
         add(artPlane(pw, ph), 'art', [0, h * 0.5, d / 2 + EPS], undefined, 3);
@@ -635,11 +841,23 @@ function buildComposite(kind: CompositeKind, w: number, h: number, d: number, ct
       break;
     }
     case 'sleeve-box': {
-      const pull = w * 0.35;
-      add(openBox(w * 0.97, h * 0.94, d * 0.96, [2]), 'interior', [pull / 2, h * 0.47, 0]);
-      add(openBox(w, h, d, [0, 1]), 'body', [-pull / 2, h / 2, 0]);
-      printedFace(out, w, h, [-pull / 2, h / 2, d / 2 + EPS]);
-      printedFace(out, w, d, [-pull / 2, h + EPS, 0], [-Math.PI / 2, 0, 0], true);
+      // A drawer that slides out of a printed sleeve; it rests slightly pulled out.
+      const t = Math.max(h * 0.025, 0.012);
+      const rest = w * 0.16;
+      const x0 = -rest / 2;
+      const slide: Vec3 = [w * 0.55, 0, 0];
+      const th = h - 2.6 * t;
+      const tray = wallsGeometry(w * 0.985, th, d - 2.6 * t, t, t * 0.8);
+      add(tray, 'interior', [x0 + rest, 1.3 * t, 0]).open = slide;
+      add(box(w * 0.98 - 2 * t, t, d - 4.6 * t), 'interior', [x0 + rest, 1.3 * t + t / 2, 0]).open = slide;
+      const sleeve = wallsGeometry(d, w, h, t, t * 0.9);
+      // Lay the folded tube on its side so its openings face left and right.
+      sleeve.rotateY(Math.PI / 2);
+      sleeve.rotateZ(-Math.PI / 2);
+      add(sleeve, 'body', [x0 - w / 2, h / 2, 0]).mats = WALL_MATS;
+      const e = t * 0.9;
+      printedFace(out, w, h - 2 * e, [x0, h / 2, d / 2 + EPS]);
+      printedFace(out, w, d - 2 * e, [x0, h + EPS, 0], [-Math.PI / 2, 0, 0], true);
       break;
     }
     case 'display-box': {
@@ -673,10 +891,14 @@ function buildComposite(kind: CompositeKind, w: number, h: number, d: number, ct
     }
     case 'perfume-bottle': {
       const bodyH = h * 0.7;
-      add(slab(w * 0.9, bodyH * 0.92, d * 0.84, w * 0.08, d * 0.06), 'liquid', [0, bodyH / 2 + h * 0.01, 0], undefined, 1);
-      add(slab(w, bodyH, d, w * 0.1, d * 0.12), 'glass', [0, bodyH / 2, 0], undefined, 2);
-      add(cyl(w * 0.1, w * 0.1, h * 0.06, 32), 'gold', [0, bodyH + h * 0.03, 0]);
-      add(slab(w * 0.5, h * 0.24, d * 0.6, w * 0.05, d * 0.06), 'cap', [0, bodyH + h * 0.06 + h * 0.12, 0]);
+      // Thick glass: the perfume sits inside with a heavy clear base below it.
+      const liquidH = bodyH * 0.72;
+      add(softBox(w * 0.84, liquidH, d * 0.68, w * 0.05), 'liquid', [0, bodyH * 0.12 + liquidH / 2, 0], undefined, 1);
+      add(softBox(w * 0.86, bodyH * 0.82, d * 0.7, w * 0.055), 'clear', [0, bodyH * 0.12 + bodyH * 0.41, 0], undefined, 1);
+      add(softBox(w, bodyH, d, w * 0.07), 'glass', [0, bodyH / 2, 0], undefined, 2);
+      add(cyl(w * 0.012, w * 0.012, bodyH * 0.8, 10), 'white', [0, bodyH * 0.56, 0]);
+      add(revolve([[0, bodyH], [w * 0.17, bodyH], [w * 0.17, bodyH + h * 0.05], [0, bodyH + h * 0.05]], w * 0.015), 'gold');
+      add(softBox(w * 0.46, h * 0.25, d * 0.72, w * 0.03), 'cap', [0, bodyH + h * 0.05 + h * 0.125, 0]);
       if (ctx.frontAspect !== null) {
         const [pw, ph] = fit(w * 0.7, bodyH * 0.55, ctx.frontAspect);
         add(artPlane(pw, ph), 'art', [0, bodyH * 0.5, d / 2 + EPS], undefined, 3);
@@ -697,59 +919,107 @@ function buildComposite(kind: CompositeKind, w: number, h: number, d: number, ct
     }
     case 'pouch':
     case 'chip-bag': {
-      const bag = kind === 'chip-bag';
-      const bulge = (u: number, v: number) => {
-        const across = Math.pow(Math.max(Math.sin(Math.PI * u), 0), 0.6);
-        if (bag) {
-          if (v < 0.06 || v > 0.94) return 0;
-          return across * Math.pow(Math.max(Math.sin((Math.PI * (v - 0.06)) / 0.88), 0), 0.45);
-        }
-        if (v > 0.86) return 0;
-        const top = v > 0.7 ? Math.cos(((v - 0.7) / 0.16) * (Math.PI / 2)) : 1;
-        return across * top * (0.75 + 0.25 * (1 - v));
-      };
+      const pack = kind === 'chip-bag' ? 'pillow' : 'doypack';
       const depth = d / 2;
-      add(pillow(w, h, depth, bulge, 1), 'art', [0, h / 2, 0]);
-      add(pillow(w, h, depth, bulge, -1), 'artBack', [0, h / 2, 0]);
-      if (!bag) {
-        // Gusset base.
-        const pts: THREE.Vector2[] = [];
-        for (let i = 0; i <= 24; i++) {
-          const u = i / 24;
-          pts.push(new THREE.Vector2((u - 0.5) * w * (1 - 0.05 * bulge(u, 0)), depth * bulge(u, 0)));
-        }
-        for (let i = 24; i >= 0; i--) {
-          const u = i / 24;
-          pts.push(new THREE.Vector2((u - 0.5) * w * (1 - 0.05 * bulge(u, 0)), -depth * bulge(u, 0)));
-        }
-        const g = new THREE.ShapeGeometry(new THREE.Shape(pts));
-        add(g, 'body', [0, 0.001, 0], [Math.PI / 2, 0, 0]);
-        add(box(w * 0.94, h * 0.006, d * 0.06), 'dark', [0, h * 0.82, 0]);
-      }
+      add(filmSide({ w, h, depth, kind: pack, sign: 1 }), 'art', [0, h / 2, 0]);
+      add(filmSide({ w, h, depth, kind: pack, sign: -1 }), 'artBack', [0, h / 2, 0]);
+      if (pack === 'doypack') add(filmBase(w, depth), 'body', [0, h * 0.004, 0], [Math.PI / 2, 0, 0]);
       break;
     }
     case 'paper-bag': {
-      add(openBox(w, h, d, [2]), 'body', [0, h / 2, 0]);
-      add(box(w * 0.99, h * 0.005, d * 0.99), 'interior', [0, h * 0.01, 0]);
-      printedFace(out, w, h, [0, h / 2, d / 2 + EPS]);
-      printedFace(out, w, h, [0, h / 2, -d / 2 - EPS], [0, Math.PI, 0], true);
+      // Straight at the base, with the side gussets creased inward towards the top.
+      const hw = w / 2;
+      const hd = d / 2;
+      const top = hd * 0.86;
+      const tuck = d * 0.13;
+      const mid = h * 0.24;
+      const sides: Vec3[][] = [];
       for (const s of [1, -1]) {
-        add(new THREE.TorusGeometry(w * 0.16, Math.max(w * 0.008, 0.003), 8, 32, Math.PI), 'dark', [0, h * 0.97, s * d * 0.42]);
+        const f0: Vec3 = [s * hw, 0, s * hd];
+        const b0: Vec3 = [s * hw, 0, -s * hd];
+        const f1: Vec3 = [s * hw, h, s * top];
+        const b1: Vec3 = [s * hw, h, -s * top];
+        const crease0: Vec3 = [s * hw, mid, 0];
+        const crease1: Vec3 = [s * (hw - tuck), h, 0];
+        sides.push([f0, b0, crease0], [f0, crease0, crease1, f1], [crease0, b0, b1, crease1]);
+      }
+      add(facets(sides), 'body');
+      const lean = Math.atan2(hd - top, h);
+      const face = Math.hypot(h, hd - top);
+      const zMid = (hd + top) / 2;
+      printedFace(out, w, face, [0, h / 2, zMid], [-lean, 0, 0]);
+      printedFace(out, w, face, [0, h / 2, -zMid], [lean, Math.PI, 0], true);
+      // Inside of the panels, the folded-over rim and the base.
+      add(artPlane(w * 0.998, face), 'interior', [0, h / 2, zMid - 0.006], [-lean, 0, 0]);
+      add(artPlane(w * 0.998, face), 'interior', [0, h / 2, -zMid + 0.006], [lean, Math.PI, 0]);
+      add(box(w * 0.99, h * 0.004, d * 0.99), 'interior', [0, h * 0.004, 0]);
+      for (const s of [1, -1]) {
+        const z = s * (top - 0.012);
+        const handle = tube(
+          [
+            [-w * 0.17, h * 0.9, z],
+            [-w * 0.17, h * 1.0, z],
+            [-w * 0.12, h * 1.09, z * 0.96],
+            [0, h * 1.12, z * 0.94],
+            [w * 0.12, h * 1.09, z * 0.96],
+            [w * 0.17, h * 1.0, z],
+            [w * 0.17, h * 0.9, z],
+          ],
+          Math.max(w * 0.009, 0.005),
+        );
+        add(handle, 'trim');
+        add(box(w * 0.46, h * 0.09, 0.004), 'trim', [0, h * 0.93, z - s * 0.01]);
       }
       break;
     }
     case 'takeout-box': {
       const bodyH = h * 0.8;
+      const flare = 0.74;
       const rt = w / Math.SQRT2;
-      const rb = (w * 0.74) / Math.SQRT2;
-      add(cyl(rt, rb, bodyH, 4, false, -Math.PI / 4 + Math.PI / 2), 'body', [0, bodyH / 2, 0]);
+      const rb = (w * flare) / Math.SQRT2;
+      const walls = cyl(rt, rb, bodyH, 4, true, Math.PI / 4).toNonIndexed();
+      walls.computeVertexNormals();
+      add(walls, 'body', [0, bodyH / 2, 0]);
+      add(box(w * flare, 0.01, d * flare), 'body', [0, 0.005, 0]);
       add(cyl(rt * 1.004, rb * 1.004, bodyH, 1, true, -Math.PI / 4, Math.PI / 2), 'art', [0, bodyH / 2, 0]);
       add(cyl(rt * 1.004, rb * 1.004, bodyH, 1, true, Math.PI - Math.PI / 4, Math.PI / 2), 'artBack', [0, bodyH / 2, 0]);
-      for (const s of [1, -1]) {
-        const flapL = d * 0.55;
-        add(box(w, flapL, Math.max(w * 0.008, 0.003)), 'body', [0, bodyH + flapL * 0.42, s * d * 0.32], [s * -0.62, 0, 0]);
-      }
-      add(new THREE.TorusGeometry(w * 0.32, Math.max(w * 0.008, 0.003), 8, 32, Math.PI), 'metal', [0, bodyH, 0], [0, Math.PI / 2, 0]);
+      // Folded top: two side flaps under a lid whose tongue tucks over the front.
+      const t = Math.max(w * 0.008, 0.005);
+      const hw = w / 2;
+      const rise = h * 0.07;
+      add(
+        facets([
+          [[-hw, bodyH, hw], [hw, bodyH, hw], [hw * 0.82, bodyH + rise, hw * 0.5], [-hw * 0.82, bodyH + rise, hw * 0.5]],
+          [[-hw * 0.82, bodyH + rise, hw * 0.5], [hw * 0.82, bodyH + rise, hw * 0.5], [hw * 0.82, bodyH + rise, -hw * 0.5], [-hw * 0.82, bodyH + rise, -hw * 0.5]],
+          [[hw, bodyH, -hw], [-hw, bodyH, -hw], [-hw * 0.82, bodyH + rise, -hw * 0.5], [hw * 0.82, bodyH + rise, -hw * 0.5]],
+          [[hw, bodyH, hw], [hw, bodyH, -hw], [hw * 0.82, bodyH + rise, -hw * 0.5], [hw * 0.82, bodyH + rise, hw * 0.5]],
+          [[-hw, bodyH, -hw], [-hw, bodyH, hw], [-hw * 0.82, bodyH + rise, hw * 0.5], [-hw * 0.82, bodyH + rise, -hw * 0.5]],
+        ]),
+        'body',
+      );
+      const tongue = new THREE.Shape(
+        roundCorners([[-w * 0.34, 0], [w * 0.34, 0], [w * 0.2, -d * 0.36], [-w * 0.2, -d * 0.36]], w * 0.07, true).map(([x, y]) => new THREE.Vector2(x, y)),
+      );
+      const tg = new THREE.ExtrudeGeometry(tongue, { depth: t, bevelEnabled: false, curveSegments: 10 });
+      add(tg, 'body', [0, bodyH + rise * 1.05, hw * 0.38], [-Math.PI / 2 + Math.atan2(rise, hw * 0.5) * 1.02 + 0.02, 0, 0], undefined);
+      // Wire bail, hooked into the sides.
+      add(
+        tube(
+          [
+            [-hw * 0.97, bodyH * 0.86, 0],
+            [-hw * 1.03, bodyH * 0.95, 0],
+            [-hw * 0.86, h * 1.0, 0],
+            [-hw * 0.4, h * 1.09, 0],
+            [0, h * 1.1, 0],
+            [hw * 0.4, h * 1.09, 0],
+            [hw * 0.86, h * 1.0, 0],
+            [hw * 1.03, bodyH * 0.95, 0],
+            [hw * 0.97, bodyH * 0.86, 0],
+          ],
+          Math.max(w * 0.007, 0.004),
+        ),
+        'metal',
+      );
       break;
     }
     case 'food-container': {
@@ -815,8 +1085,29 @@ function buildComposite(kind: CompositeKind, w: number, h: number, d: number, ct
       const tilt = 0.26;
       const shiftZ = (h * Math.sin(tilt)) / 2;
       add(upright(roundedRectShape(w, d, w * 0.02), t), 'metal', [0, 0, shiftZ]);
-      add(new THREE.PlaneGeometry(w * 0.86, d * 0.42), 'dark', [0, t + EPS, shiftZ - d * 0.12], [-Math.PI / 2, 0, 0]);
-      add(new THREE.PlaneGeometry(w * 0.34, d * 0.28), 'white', [0, t + EPS, shiftZ + d * 0.27], [-Math.PI / 2, 0, 0]);
+      // Recessed keyboard with separate keys, and a glass trackpad the color of the case.
+      const kw = w * 0.84;
+      const kd = d * 0.4;
+      const kz = shiftZ - d * 0.13;
+      add(artPlane(kw, kd, w * 0.008), 'screen', [0, t + EPS, kz], [-Math.PI / 2, 0, 0]);
+      const rows = [14, 14, 14, 13, 12, 10];
+      const rowD = kd / rows.length;
+      const keys: THREE.BufferGeometry[] = [];
+      rows.forEach((n, row) => {
+        const unit = kw / n;
+        for (let c = 0; c < n; c++) {
+          const space = row === 5 && c >= 3 && c <= 6;
+          if (space && c > 3) continue;
+          const span = space ? 4 : 1;
+          const k = softBox(unit * span - kw * 0.01, t * 0.16, rowD * 0.84, t * 0.05);
+          k.translate(-kw / 2 + unit * (c + span / 2), t + t * 0.06, kz - kd / 2 + rowD * (row + 0.5));
+          keys.push(k);
+        }
+      });
+      add(mergeGeometries(keys), 'key');
+      keys.forEach((k) => k.dispose());
+      add(artPlane(w * 0.36, d * 0.3, w * 0.01), 'trackpad', [0, t + EPS, shiftZ + d * 0.28], [-Math.PI / 2, 0, 0]);
+      add(cyl(t * 0.35, t * 0.35, w * 0.7, 16), 'dark', [0, t, shiftZ - d / 2 + t * 0.3], [0, 0, Math.PI / 2]);
       // Lid hinged at the back edge, leaning back.
       const lid: MeshDesc[] = [];
       lid.push({ geometry: slab(w, h, lidT, w * 0.02), mat: 'metal', position: [0, h / 2, 0] });
@@ -936,7 +1227,10 @@ function buildComposite(kind: CompositeKind, w: number, h: number, d: number, ct
         new THREE.Vector3(-w * 0.3, h * 1.6, -w * 0.04),
         new THREE.Vector3(0, h * 1.08, 0),
       ]);
-      add(new THREE.TubeGeometry(curve, 120, w * 0.04, 8, false), 'body');
+      const strap = new THREE.TubeGeometry(curve, 160, w * 0.075, 12, false);
+      // Woven strap: wide and flat.
+      strap.scale(1, 1, 0.35);
+      add(strap, 'body');
       break;
     }
     case 'banner': {
@@ -1022,48 +1316,38 @@ export function buildObject(kind: ObjectKind, w: number, h: number, d: number, c
 /* Materials                                                          */
 /* ------------------------------------------------------------------ */
 
-type Materials = Record<MatName, THREE.MeshStandardMaterial>;
+type Materials = Record<MatName, THREE.MeshPhysicalMaterial>;
 
 function makeMaterials(): Materials {
-  const std = (p: THREE.MeshStandardMaterialParameters) => new THREE.MeshStandardMaterial(p);
-  const glass = (color: string, opacity: number) =>
-    new THREE.MeshPhysicalMaterial({
-      color,
-      roughness: 0.05,
-      metalness: 0,
-      clearcoat: 1,
-      clearcoatRoughness: 0.05,
-      transparent: true,
-      opacity,
-      depthWrite: false,
-      side: THREE.DoubleSide,
-      envMapIntensity: 1.6,
-    });
+  const std = (p: THREE.MeshPhysicalMaterialParameters) => new THREE.MeshPhysicalMaterial(p);
   return {
     body: std({ side: THREE.DoubleSide }),
     trim: std({ side: THREE.DoubleSide }),
     art: std({ side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }),
     artBack: std({ side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }),
     interior: std({ color: '#ece9e2', roughness: 0.9, side: THREE.DoubleSide }),
-    glass: glass('#ffffff', 0.16),
-    glassGreen: glass('#1f4d2c', 0.82),
-    glassAmber: glass('#6b3410', 0.85),
-    clear: glass('#f1f8ff', 0.12),
-    liquid: new THREE.MeshPhysicalMaterial({ roughness: 0.1, transparent: true, opacity: 0.55, depthWrite: false }),
-    cap: std({ color: '#1f2937', roughness: 0.35, metalness: 0.1 }),
+    glass: makeGlass('#f4f9fc', 0.07),
+    glassGreen: makeGlass('#183c22', 0.8),
+    glassAmber: makeGlass('#5a2a0c', 0.8),
+    clear: makeGlass('#eef5fa', 0.08, 0.35, 0.08),
+    liquid: makeGlass('#ffffff', 0.55, 0.3, 0.1),
+    cap: std({ color: '#1f2329', roughness: 0.35 }),
     white: std({ color: '#f8fafc', roughness: 0.4 }),
-    metal: std({ color: '#c9ced6', roughness: 0.28, metalness: 0.75 }),
-    gold: std({ color: '#c8a96a', roughness: 0.25, metalness: 0.85 }),
+    metal: std({ color: '#d4d7dc', roughness: 0.24, metalness: 1 }),
+    gold: std({ color: '#d2ab62', roughness: 0.24, metalness: 1 }),
     cork: std({ color: '#b08654', roughness: 0.9 }),
     wax: std({ roughness: 0.7 }),
     paper: std({ color: '#fbfaf7', roughness: 0.85 }),
     dark: std({ color: '#111827', roughness: 0.5 }),
     screen: std({ color: '#05070b', roughness: 0.15, metalness: 0.2 }),
     wood: std({ color: '#9a6b3f', roughness: 0.7 }),
+    ribbon: std({ color: '#c39a4e', roughness: 0.38, sheen: 1, sheenRoughness: 0.4, sheenColor: new THREE.Color('#ffe9bd'), side: THREE.DoubleSide }),
+    key: std({ color: '#2a2d33', roughness: 0.6 }),
+    trackpad: std({ color: '#bcc1c9', roughness: 0.35, metalness: 0.5 }),
   };
 }
 
-function setSurface(m: THREE.MeshStandardMaterial, map: THREE.Texture | null, baseColor: string, finish: FinishId, fabric: boolean) {
+function setSurface(m: THREE.MeshPhysicalMaterial, map: THREE.Texture | null, baseColor: string, finish: FinishId, fabric: boolean) {
   const f = FINISHES[finish];
   const before = `${!!m.map}|${!!m.bumpMap}`;
   m.map = map;
@@ -1072,6 +1356,7 @@ function setSurface(m: THREE.MeshStandardMaterial, map: THREE.Texture | null, ba
   m.color.set(map ? '#ffffff' : (f.baseColor ?? baseColor));
   m.roughness = fabric ? Math.max(f.roughness, 0.85) : f.roughness;
   m.metalness = fabric ? 0 : f.metalness;
+  applyCoat(m, fabric ? 'kraft' : finish);
   if (before !== `${!!m.map}|${!!m.bumpMap}`) m.needsUpdate = true;
 }
 
@@ -1087,6 +1372,8 @@ interface ObjectMeshProps {
   textures: TextureMap;
   baseColor: string;
   finish: FinishId;
+  /** Shared opening target (0..1), read every frame. */
+  openRef: MutableRefObject<number>;
 }
 
 export function ObjectMesh(props: ObjectMeshProps) {
@@ -1109,6 +1396,7 @@ function BuiltObject({
   textures,
   baseColor,
   finish,
+  openRef,
 }: ObjectMeshProps) {
   const [w, h, d] = size;
   const front = textures.front;
@@ -1135,6 +1423,21 @@ function BuiltObject({
     materials.wax.color.set(baseColor);
   }, [materials, front, back, baseColor, finish, fabric]);
 
+  // Lids and drawers ease towards the shared open value.
+  const meshRefs = useRef<(THREE.Mesh | null)[]>([]);
+  const shown = useRef(openRef.current);
+  useFrame((_, delta) => {
+    const target = openRef.current;
+    shown.current += (target - shown.current) * Math.min(1, delta * 8);
+    if (Math.abs(target - shown.current) < 1e-4) shown.current = target;
+    meshes.forEach((m, i) => {
+      const mesh = meshRefs.current[i];
+      if (!m.open || !mesh) return;
+      const [x, y, z] = m.position ?? [0, 0, 0];
+      mesh.position.set(x + m.open[0] * shown.current, y + m.open[1] * shown.current, z + m.open[2] * shown.current);
+    });
+  });
+
   // The scene sizes objects by their bounds; wide-bodied lathe shapes are scaled to depth.
   const zScale = isLathe(kind) && w > 0 ? d / w : 1;
 
@@ -1144,11 +1447,15 @@ function BuiltObject({
       {meshes.map((m, i) => (
         <mesh
           key={i}
+          ref={(mesh) => {
+            meshRefs.current[i] = mesh;
+          }}
           geometry={m.geometry}
-          material={materials[m.mat]}
-          position={m.position}
-          rotation={m.rotation}
-          scale={m.scale}
+          material={m.mats ? m.mats.map((name) => materials[name]) : materials[m.mat]}
+          // Always explicit: a reused mesh would otherwise keep the previous part's transform.
+          position={m.position ?? [0, 0, 0]}
+          rotation={m.rotation ?? [0, 0, 0]}
+          scale={m.scale ?? [1, 1, 1]}
           renderOrder={m.renderOrder ?? 0}
         />
       ))}

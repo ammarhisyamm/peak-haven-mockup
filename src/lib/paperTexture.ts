@@ -76,6 +76,32 @@ export function getGrainTextures(grain: Grain): GrainTextures {
   return textures;
 }
 
+let flute: THREE.CanvasTexture | null = null;
+
+/** Cut edge of corrugated board: a wave between two liners (app-lifetime singleton). u runs along the edge. */
+export function getFluteTexture(): THREE.CanvasTexture {
+  if (flute) return flute;
+  const size = 128;
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+  ctx.fillStyle = '#8f7a5e';
+  ctx.fillRect(0, 0, size, size);
+  ctx.strokeStyle = '#ffffff';
+  ctx.lineWidth = 16;
+  ctx.beginPath();
+  for (let x = -8; x <= size + 8; x += 2) ctx.lineTo(x, size / 2 + Math.cos((x / size) * Math.PI * 2) * size * 0.34);
+  ctx.stroke();
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, size, 18);
+  ctx.fillRect(0, size - 18, size, 18);
+  flute = new THREE.CanvasTexture(canvas);
+  flute.wrapS = THREE.RepeatWrapping;
+  flute.colorSpace = THREE.SRGBColorSpace;
+  flute.anisotropy = 8;
+  return flute;
+}
+
 let fabric: THREE.CanvasTexture | null = null;
 
 /** Fine woven-cotton bump map for garments (app-lifetime singleton). Garment UVs are in world units. */

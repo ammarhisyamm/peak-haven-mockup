@@ -14,6 +14,7 @@ import { ContactShadows, Environment, OrbitControls } from '@react-three/drei';
 import * as THREE from 'three';
 import PackagingModel, { getModelLayout, useSceneTextures } from './PackagingModel';
 import SceneBackdrop from './SceneBackdrop';
+import StudioEnvironment from './StudioEnvironment';
 import { getLayout, placeInstances, type LayoutId } from '../constants/layouts';
 import { canOpen, type ArtworkMap, type FinishId, type PackagingPreset } from '../constants/presets';
 import type { ViewSettings } from '../state/settings';
@@ -135,7 +136,7 @@ class SilentBoundary extends Component<
     return { failed: true };
   }
   componentDidCatch(error: unknown) {
-    console.warn('Environment map unavailable, falling back to direct lighting.', error);
+    console.warn('Environment map unavailable, using the built-in studio.', error);
   }
   render() {
     return this.state.failed ? (this.props.fallback ?? null) : this.props.children;
@@ -293,9 +294,13 @@ const SceneViewport = forwardRef<SceneViewportHandle, SceneViewportProps>(functi
   const lidUp = canOpen(preset) && open > 0.3;
   const bounds = useMemo(() => {
     const b = placeInstances(layoutDef, layout.size).bounds.clone();
-    if (lidUp) b.max.y += layout.size[2] * 0.9;
+    // Lift-off lids rise by about their own box; hinged lids by one depth; drawers slide sideways.
+    if (lidUp && preset.category === 'object') {
+      if (preset.kind === 'sleeve-box') b.max.x += layout.size[0] * 0.5;
+      else b.max.y += layout.size[1] * 0.8;
+    } else if (lidUp) b.max.y += layout.size[2] * 0.9;
     return b;
-  }, [layoutDef, layout.size, lidUp]);
+  }, [layoutDef, layout.size, lidUp, preset]);
   const sizeKey = layout.size.map((n) => n.toFixed(3)).join('x');
 
   // A preset, size or layout change returns to the layout's default view.
@@ -409,7 +414,8 @@ const SceneViewport = forwardRef<SceneViewportHandle, SceneViewportProps>(functi
     <Canvas
       dpr={[1, 2]}
       camera={{ fov: FOV, near: 0.01, far: 300, position: initial.position.toArray() }}
-      gl={{ preserveDrawingBuffer: true, alpha: true, antialias: true }}
+      // Neutral tone mapping keeps artwork colors true; the default filmic curve shifts and washes them out.
+      gl={{ preserveDrawingBuffer: true, alpha: true, antialias: true, toneMapping: THREE.NeutralToneMapping }}
       onCreated={({ gl }) => {
         gl.setClearColor(0x000000, 0);
       }}
@@ -419,19 +425,20 @@ const SceneViewport = forwardRef<SceneViewportHandle, SceneViewportProps>(functi
       <ViewOffset offsetPx={viewOffsetPx} />
 
       {/* Studio lighting rig */}
-      <ambientLight intensity={0.35 * intensity} />
-      <directionalLight position={[4, 6, 3]} intensity={1.6 * intensity} />
-      <directionalLight position={[-4, 2.5, -2]} intensity={0.45 * intensity} />
+      <ambientLight intensity={0.25 * intensity} />
+      <directionalLight position={[3, 4, 6]} intensity={1.1 * intensity} />
+      <directionalLight position={[-4, 2.5, -2]} intensity={0.4 * intensity} />
 
-      {/* The HDR is fetched from a CDN; if that fails the scene keeps its direct lights instead of crashing. */}
-      <SilentBoundary
-        key={settings.environment}
-        fallback={<hemisphereLight args={['#ffffff', '#cbd5e1', 1.1 * intensity]} />}
-      >
-        <Suspense fallback={null}>
-          <Environment preset={settings.environment} environmentIntensity={intensity} />
-        </Suspense>
-      </SilentBoundary>
+      {settings.environment === 'softbox' ? (
+        <StudioEnvironment intensity={intensity} />
+      ) : (
+        // These HDRs come from a CDN; if that fails the built-in studio takes over.
+        <SilentBoundary key={settings.environment} fallback={<StudioEnvironment intensity={intensity} />}>
+          <Suspense fallback={null}>
+            <Environment preset={settings.environment} environmentIntensity={intensity} />
+          </Suspense>
+        </SilentBoundary>
+      )}
 
       <SceneBackdrop backdropId={settings.backdrop} bounds={bounds} />
 

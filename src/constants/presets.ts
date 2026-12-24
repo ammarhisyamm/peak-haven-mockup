@@ -2,7 +2,7 @@
  * Packaging preset catalogue. All dimensions are in millimeters.
  */
 
-import { LATHE_SPECS, objectBoundsMm, type ObjectKind } from '../lib/objectSpecs';
+import { LATHE_SPECS, isOpenable, objectBoundsMm, type ObjectKind } from '../lib/objectSpecs';
 
 export type PackagingCategory = 'box' | 'bottle' | 'set' | 'label' | 'object';
 
@@ -111,7 +111,7 @@ const round = (d: number, h: number, depth = d): [number, number, number] => [d,
 const OBJECT_PRESETS: ObjectPreset[] = [
   // Boxes
   obj('GB01', 'Gift Box with Lid', 'Boxes', 'Gift Box', 'gift-box', [200, 90, 200], 'Rigid box with telescoping lid', '#7f1d1d'),
-  obj('LB01', 'Two-piece Lid Box', 'Boxes', 'Boxes with Lid', 'gift-box', [120, 60, 120], 'Base and lid box', '#f5f5f4'),
+  obj('LB01', 'Two-piece Lid Box', 'Boxes', 'Boxes with Lid', 'lid-box', [120, 60, 120], 'Base and lid box', '#f5f5f4'),
   obj('WB01', 'Window Box', 'Boxes', 'Boxes with Window', 'window-box', [80, 160, 50], 'Carton with a clear front window'),
   obj('HB01', 'Handle Box', 'Boxes', 'Boxes with Handle', 'handle-box', [160, 170, 90], 'Carry box with a built-in handle'),
   obj('HG01', 'Hanging Box', 'Boxes', 'Hanging Box', 'hanging-box', [60, 130, 25], 'Retail box with a euro hang tab'),
@@ -495,7 +495,7 @@ export function formatDimensions(preset: PackagingPreset, unit: Unit = 'mm'): st
 
 /** Whether the model has a lid that can be opened (boxes and the box of a set). */
 export function canOpen(preset: PackagingPreset): boolean {
-  return preset.category === 'box' || preset.category === 'set';
+  return preset.category === 'box' || preset.category === 'set' || (preset.category === 'object' && isOpenable(preset.kind));
 }
 
 /** Board thickness in mm, used for the opening box panels. */

@@ -34,6 +34,7 @@ export type GarmentKind = 't-shirt' | 'hoodie' | 'polo' | 'tank-top' | 'sweatpan
 
 export type CompositeKind =
   | 'gift-box'
+  | 'lid-box'
   | 'window-box'
   | 'handle-box'
   | 'hanging-box'
@@ -96,7 +97,10 @@ export type MatName =
   | 'paper'
   | 'dark'
   | 'screen'
-  | 'wood';
+  | 'wood'
+  | 'ribbon'
+  | 'key'
+  | 'trackpad';
 
 type V2 = [number, number];
 
@@ -104,24 +108,28 @@ export interface LathePart {
   /** Outline from the axis at the bottom to the axis at the top, as [radius fraction, height fraction]. */
   pts: V2[];
   mat: MatName;
+  /** Corner radius as a fraction of the object's radius; each material has its own default. */
+  round?: number;
+  /** Number of grip ridges around the outer wall, as on screw caps. */
+  ribs?: number;
 }
 
 export interface LatheSpec {
   parts: LathePart[];
   /** Label band (height fractions y0..y1, radius fractions r0 at y0 and r1 at y1). */
   label?: { y0: number; y1: number; r0: number; r1: number; wrap: 'aspect' | 'full'; always?: boolean };
-  extras?: ('mug-handle' | 'trigger' | 'pump-head' | 'straw' | 'bucket-handle' | 'hoops' | 'wick')[];
+  extras?: ('mug-handle' | 'trigger' | 'pump-head' | 'straw' | 'bucket-handle' | 'hoops' | 'wick' | 'can-tab' | 'ring-pull')[];
 }
 
-const cap = (y0: number, y1: number, r: number, mat: MatName = 'cap'): LathePart => ({
+const cap = (y0: number, y1: number, r: number, mat: MatName = 'cap', ribs = 0): LathePart => ({
   pts: [
     [0, y0],
     [r, y0],
-    [r, y1 - 0.008],
-    [r * 0.94, y1],
+    [r, y1],
     [0, y1],
   ],
   mat,
+  ribs,
 });
 
 export const LATHE_SPECS: Record<LatheKind, LatheSpec> = {
@@ -129,28 +137,29 @@ export const LATHE_SPECS: Record<LatheKind, LatheSpec> = {
     parts: [
       { pts: [[0, 0.01], [0.84, 0.01], [0.88, 0.04], [0.88, 0.56], [0.8, 0.6], [0.88, 0.64], [0.86, 0.7], [0.5, 0.82], [0.36, 0.86], [0, 0.86]], mat: 'liquid' },
       { pts: [[0, 0], [0.92, 0], [1, 0.03], [1, 0.56], [0.92, 0.6], [1, 0.64], [1, 0.7], [0.6, 0.84], [0.38, 0.89], [0.38, 0.92], [0, 0.92]], mat: 'clear' },
-      cap(0.91, 1, 0.42, 'white'),
+      { pts: [[0.34, 0.885], [0.46, 0.885], [0.46, 0.905], [0.34, 0.905]], mat: 'white' },
+      cap(0.912, 1, 0.42, 'white', 48),
     ],
     label: { y0: 0.3, y1: 0.54, r0: 1, r1: 1, wrap: 'full', always: true },
   },
   'drink-bottle': {
     parts: [
       { pts: [[0, 0], [0.9, 0], [1, 0.04], [1, 0.66], [0.62, 0.82], [0.46, 0.87], [0.46, 0.9], [0, 0.9]], mat: 'body' },
-      cap(0.89, 1, 0.5),
+      cap(0.89, 1, 0.5, 'cap', 54),
     ],
     label: { y0: 0.12, y1: 0.6, r0: 1, r1: 1, wrap: 'aspect' },
   },
   'wine-bottle': {
     parts: [
-      { pts: [[0, 0], [0.97, 0], [1, 0.02], [1, 0.6], [0.9, 0.68], [0.45, 0.76], [0.32, 0.8], [0.3, 0.9], [0, 0.9]], mat: 'glassGreen' },
-      { pts: [[0, 0.84], [0.33, 0.84], [0.33, 0.99], [0.3, 1], [0, 1]], mat: 'cap' },
+      { pts: [[0, 0], [0.97, 0], [1, 0.02], [1, 0.63], [0.94, 0.7], [0.36, 0.755], [0.33, 0.9], [0, 0.9]], mat: 'glassGreen' },
+      { pts: [[0, 0.82], [0.37, 0.82], [0.365, 0.965], [0.4, 0.968], [0.4, 0.99], [0.38, 1], [0, 1]], mat: 'cap', round: 0.03 },
     ],
     label: { y0: 0.14, y1: 0.48, r0: 1, r1: 1, wrap: 'aspect', always: true },
   },
   'beer-bottle': {
     parts: [
-      { pts: [[0, 0], [0.96, 0], [1, 0.02], [1, 0.55], [0.85, 0.64], [0.4, 0.76], [0.3, 0.82], [0.3, 0.95], [0, 0.95]], mat: 'glassAmber' },
-      cap(0.94, 1, 0.34, 'gold'),
+      { pts: [[0, 0], [0.96, 0], [1, 0.02], [1, 0.56], [0.94, 0.64], [0.44, 0.76], [0.36, 0.93], [0.43, 0.935], [0.43, 0.955], [0.36, 0.96], [0, 0.96]], mat: 'glassAmber' },
+      { pts: [[0, 0.955], [0.47, 0.955], [0.44, 0.985], [0.36, 1], [0, 1]], mat: 'gold', ribs: 21, round: 0.06 },
     ],
     label: { y0: 0.12, y1: 0.44, r0: 1, r1: 1, wrap: 'aspect', always: true },
   },
@@ -171,14 +180,14 @@ export const LATHE_SPECS: Record<LatheKind, LatheSpec> = {
   'oil-bottle': {
     parts: [
       { pts: [[0, 0], [0.96, 0], [1, 0.02], [1, 0.7], [0.42, 0.82], [0.3, 0.86], [0.3, 0.92], [0, 0.92]], mat: 'glassGreen' },
-      cap(0.9, 1, 0.34, 'metal'),
+      cap(0.88, 1, 0.36, 'metal'),
     ],
     label: { y0: 0.14, y1: 0.58, r0: 1, r1: 1, wrap: 'aspect', always: true },
   },
   'supplement-bottle': {
     parts: [
       { pts: [[0, 0], [0.94, 0], [1, 0.04], [1, 0.74], [0.85, 0.8], [0.78, 0.8], [0, 0.8]], mat: 'body' },
-      cap(0.79, 1, 0.84),
+      cap(0.79, 1, 0.86, 'cap', 72),
     ],
     label: { y0: 0.1, y1: 0.7, r0: 1, r1: 1, wrap: 'aspect' },
   },
@@ -200,7 +209,7 @@ export const LATHE_SPECS: Record<LatheKind, LatheSpec> = {
   'amber-dropper': {
     parts: [
       { pts: [[0, 0], [0.95, 0], [1, 0.03], [1, 0.55], [0.7, 0.62], [0.45, 0.64], [0, 0.64]], mat: 'glassAmber' },
-      cap(0.63, 0.72, 0.52, 'gold'),
+      cap(0.63, 0.72, 0.52, 'gold', 60),
       { pts: [[0, 0.72], [0.38, 0.72], [0.4, 0.8], [0.34, 0.92], [0.22, 0.99], [0, 1]], mat: 'cap' },
     ],
     label: { y0: 0.1, y1: 0.48, r0: 1, r1: 1, wrap: 'aspect', always: true },
@@ -225,21 +234,24 @@ export const LATHE_SPECS: Record<LatheKind, LatheSpec> = {
     parts: [
       { pts: [[0, 0.02], [0.86, 0.02], [0.92, 0.1], [0.92, 0.62], [0.6, 0.76], [0, 0.76]], mat: 'liquid' },
       { pts: [[0, 0], [0.7, 0], [0.86, 0.02], [1, 0.08], [1, 0.62], [0.68, 0.78], [0.38, 0.86], [0.36, 0.9], [0, 0.9]], mat: 'clear' },
-      cap(0.89, 1, 0.42),
+      { pts: [[0.34, 0.865], [0.46, 0.865], [0.46, 0.882], [0.34, 0.882]], mat: 'cap' },
+      cap(0.888, 0.975, 0.42, 'cap', 48),
     ],
     label: { y0: 0.24, y1: 0.5, r0: 1, r1: 1, wrap: 'full', always: true },
   },
   'soda-can': {
     parts: [
-      { pts: [[0, 0.01], [0.78, 0], [0.92, 0.02], [1, 0.08], [1, 0.88], [0.86, 0.97], [0.84, 1], [0, 1]], mat: 'metal' },
+      { pts: [[0, 0.03], [0.62, 0.02], [0.72, 0], [0.78, 0], [1, 0.075], [1, 0.87], [0.8, 0.965], [0.84, 0.985], [0.84, 1], [0.79, 1], [0.76, 0.965], [0, 0.965]], mat: 'metal', round: 0.09 },
     ],
-    label: { y0: 0.08, y1: 0.88, r0: 1, r1: 1, wrap: 'full', always: true },
+    label: { y0: 0.082, y1: 0.862, r0: 1, r1: 1, wrap: 'full', always: true },
+    extras: ['can-tab'],
   },
   'food-tin': {
     parts: [
-      { pts: [[0, 0], [0.98, 0], [1, 0.02], [1, 0.98], [0.98, 1], [0, 1]], mat: 'metal' },
+      { pts: [[0, 0.015], [0.95, 0.015], [0.96, 0], [1.02, 0], [1.02, 0.022], [0.985, 0.032], [0.985, 0.968], [1.02, 0.978], [1.02, 1], [0.95, 1], [0.94, 0.97], [0.8, 0.97], [0.78, 0.963], [0, 0.963]], mat: 'metal', round: 0.025 },
     ],
-    label: { y0: 0.05, y1: 0.95, r0: 1, r1: 1, wrap: 'full', always: true },
+    label: { y0: 0.045, y1: 0.955, r0: 1, r1: 1, wrap: 'full', always: true },
+    extras: ['ring-pull'],
   },
   'honey-jar': {
     parts: [
@@ -251,13 +263,14 @@ export const LATHE_SPECS: Record<LatheKind, LatheSpec> = {
   },
   'yogurt-cup': {
     parts: [
-      { pts: [[0, 0], [0.74, 0], [0.76, 0.02], [0.98, 0.95], [1, 0.95], [1, 1], [0, 1]], mat: 'body' },
+      { pts: [[0, 0], [0.74, 0], [0.76, 0.02], [0.97, 0.95], [1.03, 0.955], [1.03, 0.985], [0, 0.985]], mat: 'body', round: 0.03 },
+      { pts: [[0, 0.985], [1.02, 0.985], [1.02, 1], [0, 0.995]], mat: 'metal', round: 0.01 },
     ],
     label: { y0: 0.08, y1: 0.9, r0: 0.78, r1: 0.97, wrap: 'full', always: true },
   },
   mug: {
     parts: [
-      { pts: [[0, 0], [0.92, 0], [1, 0.03], [1, 1], [0.9, 1], [0.9, 0.06], [0, 0.06]], mat: 'body' },
+      { pts: [[0, 0], [0.92, 0], [1, 0.03], [1, 1], [0.91, 1], [0.91, 0.06], [0, 0.06]], mat: 'body', round: 0.07 },
     ],
     label: { y0: 0.14, y1: 0.86, r0: 1, r1: 1, wrap: 'aspect' },
     extras: ['mug-handle'],
@@ -272,7 +285,7 @@ export const LATHE_SPECS: Record<LatheKind, LatheSpec> = {
   },
   'paper-cup': {
     parts: [
-      { pts: [[0, 0], [0.72, 0], [0.74, 0.01], [1, 0.95], [1.03, 0.97], [1.03, 1], [0.96, 1], [0.94, 0.98], [0.7, 0.04], [0, 0.04]], mat: 'body' },
+      { pts: [[0, 0], [0.72, 0], [0.74, 0.01], [0.98, 0.955], [1.03, 0.955], [1.04, 0.978], [1.02, 1], [0.97, 1], [0.95, 0.95], [0.69, 0.04], [0, 0.04]], mat: 'body', round: 0.03 },
     ],
     label: { y0: 0.05, y1: 0.92, r0: 0.75, r1: 0.98, wrap: 'full', always: true },
   },
@@ -363,7 +376,7 @@ export function objectBoundsMm(kind: ObjectKind, w: number, h: number, d: number
     case 'sleeve-box':
       return [w * 1.35, h, d];
     case 'watch':
-      return [w, h * 2.6, d * 2];
+      return [w * 1.08, h * 1.72, h * 1.5];
     case 'laptop':
       return [w, h * Math.cos(0.26) + d * 0.04, d + h * Math.sin(0.26)];
     case 'lanyard':
@@ -393,4 +406,11 @@ export function objectBoundsMm(kind: ObjectKind, w: number, h: number, d: number
     default:
       return [w, h, d];
   }
+}
+
+/** Box-like objects whose lid or drawer can be opened. */
+const OPENABLE: ReadonlySet<ObjectKind> = new Set<ObjectKind>(['gift-box', 'lid-box', 'hex-box', 'sleeve-box']);
+
+export function isOpenable(kind: ObjectKind): boolean {
+  return OPENABLE.has(kind);
 }

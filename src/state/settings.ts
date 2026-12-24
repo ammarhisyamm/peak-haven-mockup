@@ -1,9 +1,10 @@
 import type { Unit } from '../constants/presets';
 
-/** drei environment presets offered as lighting moods. */
-export type EnvironmentPreset = 'city' | 'studio' | 'apartment' | 'lobby' | 'sunset' | 'warehouse' | 'dawn';
+/** Lighting moods: 'softbox' is the built-in photo studio, the rest are drei environment presets. */
+export type EnvironmentPreset = 'softbox' | 'city' | 'studio' | 'apartment' | 'lobby' | 'sunset' | 'warehouse' | 'dawn';
 
 export const ENVIRONMENTS: { id: EnvironmentPreset; label: string }[] = [
+  { id: 'softbox', label: 'Photo studio' },
   { id: 'city', label: 'City' },
   { id: 'studio', label: 'Studio' },
   { id: 'apartment', label: 'Soft room' },
@@ -36,7 +37,7 @@ export const DEFAULT_SETTINGS: ViewSettings = {
   transparentBg: true,
   bgColor: BACKGROUND_SWATCHES[0],
   backdrop: null,
-  environment: 'city',
+  environment: 'softbox',
   lightIntensity: 1,
   shadows: true,
   shadowOpacity: 0.5,
