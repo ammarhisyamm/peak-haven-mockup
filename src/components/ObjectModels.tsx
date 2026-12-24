@@ -304,8 +304,14 @@ function garmentArt(cx: number, cy: number, pw: number, ph: number, zFn: (x: num
   return g;
 }
 
+/** T-shirt body outline (no sleeves): rounded shoulders and a neckline dip; sleeves are tubes on top. */
+const TEE_BODY: [number, number][] = [
+  [-0.33, 0], [0.33, 0], [0.33, 0.66], [0.31, 0.78], [0.26, 0.86], [0.17, 0.92], [0.09, 0.95], [0, 0.915],
+  [-0.09, 0.95], [-0.17, 0.92], [-0.26, 0.86], [-0.31, 0.78], [-0.33, 0.66],
+];
+
 function buildGarment(kind: GarmentKind, w: number, h: number, d: number, ctx: BuildContext): MeshDesc[] {
-  const pts = GARMENT_SHAPES[kind];
+  const pts = kind === 't-shirt' ? TEE_BODY : GARMENT_SHAPES[kind];
   // The sewn rim is thin; the front and back panels carry the volume out to the full depth.
   const rim = Math.min(d * 0.1, w * 0.02);
   const Wd = w - 2 * rim;
@@ -372,6 +378,54 @@ function buildGarment(kind: GarmentKind, w: number, h: number, d: number, ctx: B
   // Panels are subdivided finer than the default so the creases read smoothly.
   out.push({ geometry: garmentPanel(shape, w, h, frontZ, 4), mat: 'body' });
   out.push({ geometry: garmentPanel(shape, w, h, (x, y) => -backZ(x, y), 4), mat: 'body' });
+
+  if (kind === 't-shirt') {
+    // Sleeves: open tubes from the shoulder down and out, with a cuff ring at the hem.
+    const tube = (P0: THREE.Vector3, P1: THREE.Vector3, r0: number, r1: number, open: boolean) => {
+      const len = P0.distanceTo(P1);
+      const g = new THREE.CylinderGeometry(r1, r0, len, 28, 1, open);
+      const q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), P1.clone().sub(P0).normalize());
+      g.applyQuaternion(q);
+      g.scale(1, 1, 0.5); // sleeves are flat through the body, like sewn cloth
+      g.translate((P0.x + P1.x) / 2, (P0.y + P1.y) / 2, (P0.z + P1.z) / 2);
+      return g;
+    };
+    for (const sign of [-1, 1]) {
+      const P0 = new THREE.Vector3(sign * 0.25 * w, 0.84 * h, 0);
+      const P1 = new THREE.Vector3(sign * 0.5 * w, 0.52 * h, 0);
+      out.push({ geometry: tube(P0, P1, 0.085 * w, 0.072 * w, true), mat: 'body' });
+      const C0 = P1.clone().lerp(P0, 0.05);
+      out.push({ geometry: tube(C0, P1, 0.074 * w, 0.074 * w, true), mat: 'trim' });
+    }
+
+    // Neck rib: a thin band that follows the neckline on the front and back, sitting on the panel surface.
+    const rib = (side: 1 | -1) => {
+      const N = 28;
+      const pos: number[] = [];
+      const idx: number[] = [];
+      for (let i = 0; i <= N; i++) {
+        const x = -0.115 * w + (0.23 * w * i) / N;
+        const xn = x / w;
+        const yTop = (0.915 + 0.035 * Math.min(1, Math.pow(xn / 0.09, 2))) * h;
+        const yBot = yTop - 0.024 * h;
+        for (const Y of [yTop, yBot]) {
+          const z = side > 0 ? frontZ(x, Y) + d * 0.01 : -(backZ(x, Y) + d * 0.01);
+          pos.push(x, Y, z);
+        }
+      }
+      for (let i = 0; i < N; i++) {
+        const a = 2 * i, b = 2 * i + 1, c = 2 * i + 2, e = 2 * i + 3;
+        idx.push(a, b, e, a, e, c);
+      }
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+      g.setIndex(idx);
+      g.computeVertexNormals();
+      return g;
+    };
+    out.push({ geometry: rib(1), mat: 'trim' });
+    out.push({ geometry: rib(-1), mat: 'trim' });
+  }
 
   // Hem band: a darker strip of rib knit across the bottom of tops.
   if (kind === 't-shirt' || kind === 'polo' || kind === 'hoodie' || kind === 'tank-top') {
