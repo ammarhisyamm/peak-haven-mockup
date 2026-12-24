@@ -304,37 +304,22 @@ function garmentArt(cx: number, cy: number, pw: number, ph: number, zFn: (x: num
   return g;
 }
 
-/** Chaikin corner-cutting on a closed outline: rounds sharp corners such as the shoulders and sleeve ends. */
-function roundOutline(pts: [number, number][], iterations: number): [number, number][] {
-  let p = pts;
-  for (let k = 0; k < iterations; k++) {
-    const q: [number, number][] = [];
-    for (let i = 0; i < p.length; i++) {
-      const a = p[i];
-      const b = p[(i + 1) % p.length];
-      q.push([0.75 * a[0] + 0.25 * b[0], 0.75 * a[1] + 0.25 * b[1]]);
-      q.push([0.25 * a[0] + 0.75 * b[0], 0.25 * a[1] + 0.75 * b[1]]);
-    }
-    p = q;
-  }
-  return p;
-}
-
 /**
  * A whole T-shirt as one sheet: front and back share a rounded outline, and the cloth swells from
  * the outline inward, so the sleeves and shoulders are rounded and the edges (neck, sleeves, hem)
  * stay open with real fabric thickness. Artwork sits on the front surface.
  */
 function buildTee(w: number, h: number, d: number, ctx: BuildContext): MeshDesc[] {
-  // Tee silhouette with sleeves that angle out and down; rounded lightly so the shoulders read as cloth.
+  // Tee silhouette: straight hem, a deep armpit notch so the sleeve reads, sleeves angled out.
   const TEE: [number, number][] = [
-    [-0.33, 0], [0.33, 0], [0.33, 0.66], [0.45, 0.6], [0.5, 0.52], [0.45, 0.76], [0.3, 0.9], [0.12, 0.97],
-    [0, 0.93], [-0.12, 0.97], [-0.3, 0.9], [-0.45, 0.76], [-0.5, 0.52], [-0.45, 0.6], [-0.33, 0.66],
+    [-0.33, 0], [0.33, 0], [0.33, 0.6], [0.37, 0.6], [0.48, 0.5], [0.5, 0.56], [0.46, 0.78], [0.3, 0.92], [0.12, 0.97],
+    [0, 0.93], [-0.12, 0.97], [-0.3, 0.92], [-0.46, 0.78], [-0.5, 0.56], [-0.48, 0.5], [-0.37, 0.6], [-0.33, 0.6],
   ];
-  const outline = roundOutline(TEE, 2).map(([x, y]) => [x * w, y * h] as [number, number]);
+  // Corners stay sharp, so the hem and sleeve ends keep their shape.
+  const outline = TEE.map(([x, y]) => [x * w, y * h] as [number, number]);
   const edgeT = d * 0.12; // fabric thickness at the open edges
   const fullT = d * 0.5; // half the thickness at the centre of the sheet
-  const reach = w * 0.12; // how far in from the edge the swell takes to reach full thickness
+  const reach = w * 0.06; // a narrow band of swell at the edges; the middle of the sheet stays flat
 
   const distToOutline = (X: number, Y: number) => {
     let best = Infinity;
