@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, type RefObject } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
-import { KEY_LIGHT } from '../lib/light';
+import { KEY_LIGHT, STUDIO_LIGHT, type LightSetup } from '../lib/light';
+import { ROOM_LIGHT_GLSL, type RoomLight } from '../lib/setBuilder';
 
 /**
  * Ground shadow computed the way an offline renderer does it: for many points on the lights, the model's
@@ -11,9 +12,6 @@ import { KEY_LIGHT } from '../lib/light';
  *
  * Moving parts show a quick version each frame; once still, it refines to the final quality.
  */
-
-/** Half-size of the softbox, as the tangent of its angle: larger is softer. */
-const KEY_SIZE = 0.3;
 
 const QUICK_SAMPLES = 32;
 /** Below about 20 frames a second the work per frame drops to a quarter. */
@@ -39,19 +37,23 @@ function halton(i: number, base: number): number {
   return r;
 }
 
-/** Direction towards sample `i` of the lights: half from the key softbox, half from the bright room. */
-function lightDirection(i: number, out: THREE.Vector3): THREE.Vector3 {
-  const n = i >> 1;
-  const a = halton(n, 2);
-  const b = halton(n, 3) * Math.PI * 2;
-  if (i % 2 === 0) {
+const UP = new THREE.Vector3(0, 1, 0);
+
+/** Direction towards sample `i` of the lights: some from the key light, the others from the bright room. */
+function lightDirection(i: number, { size, share }: LightSetup, turn: number, out: THREE.Vector3): THREE.Vector3 {
+  const keys = Math.floor(i * share);
+  if (Math.floor((i + 1) * share) > keys) {
     const side = new THREE.Vector3(KEY_LIGHT.z, 0, -KEY_LIGHT.x).normalize();
     const up = new THREE.Vector3().crossVectors(KEY_LIGHT, side);
-    const r = Math.sqrt(a) * KEY_SIZE;
-    return out.copy(KEY_LIGHT).addScaledVector(side, Math.cos(b) * r).addScaledVector(up, Math.sin(b) * r).normalize();
+    const r = Math.sqrt(halton(keys, 2)) * size;
+    const b = halton(keys, 3) * Math.PI * 2;
+    out.copy(KEY_LIGHT).addScaledVector(side, Math.cos(b) * r).addScaledVector(up, Math.sin(b) * r).normalize();
+    return out.applyAxisAngle(UP, turn);
   }
   // Cosine-weighted dome; light from near the horizon hardly reaches a floor.
-  const r = Math.sqrt(a) * 0.97;
+  const n = i - keys;
+  const r = Math.sqrt(halton(n, 2)) * 0.97;
+  const b = halton(n, 3) * Math.PI * 2;
   return out.set(Math.cos(b) * r, Math.sqrt(1 - r * r), Math.sin(b) * r);
 }
 
@@ -107,9 +109,12 @@ const BLUR_FRAGMENT = /* glsl */ `
   }`;
 
 const PLANE_VERTEX = /* glsl */ `
+  uniform mat4 uToSet;
   varying vec2 vUv;
+  varying vec3 vSetP;
   void main() {
     vUv = uv;
+    vSetP = (uToSet * modelMatrix * vec4(position, 1.0)).xyz;
     gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
   }`;
 
@@ -122,6 +127,11 @@ const PLANE_FRAGMENT = /* glsl */ `
   uniform float uSquare;
   uniform vec3 uTint;
   uniform float uTexel;
+  uniform float uCrisp;
+  uniform float uInRoom;
+  uniform vec3 uBounce;
+  varying vec3 vSetP;
+  ${ROOM_LIGHT_GLSL}
   varying vec2 vUv;
   void main() {
     // The projection looks down on the floor, so v runs against world z.
@@ -133,12 +143,21 @@ const PLANE_FRAGMENT = /* glsl */ `
     // Far from the contact the shadow is faint and very soft; the blurred copy hides the outlines of the
     // single light directions it is made of. Closer in, the darker of the two keeps the falloff even.
     vec3 soft = texture2D(uSoft, uv).rgb * uScale;
-    light = clamp(mix(min(light, soft), soft, smoothstep(0.5, 0.8, light.g)), 0.0, 1.0);
+    light = uCrisp > 0.5
+      ? mix(light, soft, smoothstep(0.55, 0.85, light.g))
+      : mix(min(light, soft), soft, smoothstep(0.5, 0.8, light.g));
+    // What light is left in the shadow has bounced off the colored surfaces around.
+    light *= mix(uBounce, vec3(1.0), clamp(light, 0.0, 1.0));
+    // The averages are amounts of light, but the plane is blended in display values, where half the light still
+    // looks bright. In the sun a touch darker than exact, to ground the product.
+    light = pow(clamp(light, 0.0, 1.0), vec3(mix(0.46, 0.56, uCrisp)));
+    // Where no sun falls, there is only the soft light of the room left to hold back.
+    float sunny = mix(1.0, mix(0.5, 1.0, smoothstep(0.5, 1.0, roomLight(vSetP).g)), uInRoom);
     float r = length(vUv - 0.5) * 2.0;
     vec2 side = abs(vUv - 0.5) * 2.0;
     float edge = mix(r, max(side.x, side.y), uSquare);
     float fade = (1.0 - smoothstep(0.7, 1.0, r)) * (1.0 - smoothstep(uClip - 0.01, uClip, edge));
-    vec3 dark = (1.0 - light) * uStrength * fade;
+    vec3 dark = (1.0 - light) * uStrength * sunny * fade;
     // Dither, so the long soft falloff doesn't show steps.
     dark = max(dark + (fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453) - 0.5) / 255.0 * step(0.002, dark.g), 0.0);
     // Expressed as a color over the background, so transparent exports keep a real shadow.
@@ -209,6 +228,8 @@ export class ShadowBaker {
   };
   private materials: THREE.ShaderMaterial[] = [];
   private signature = '';
+  private light = STUDIO_LIGHT;
+  private turn = 0;
 
   constructor(quickResolution = QUICK_RESOLUTION, finalResolution = FINAL_RESOLUTION) {
     this.quick = new Accumulator(quickResolution);
@@ -233,10 +254,12 @@ export class ShadowBaker {
   }
 
   /** Copies the model's shapes. Returns true when anything changed since the last call. */
-  sync(roots: THREE.Object3D[], area: THREE.Vector4): boolean {
+  sync(roots: THREE.Object3D[], area: THREE.Vector4, light: LightSetup, turn: number): boolean {
+    this.light = light;
+    this.turn = turn;
     for (const root of roots) root.updateWorldMatrix(true, true);
     const parts: { mesh: THREE.Mesh; passes: (THREE.Color | null)[] }[] = [];
-    let signature = area.toArray().map((v) => v.toFixed(3)).join();
+    let signature = [...area.toArray(), light.size, light.share, turn].map((v) => v.toFixed(3)).join();
     const add = (o: THREE.Object3D) => {
       const mesh = o as THREE.Mesh;
       if (!mesh.isMesh || mesh.userData.noFloorShadow) return;
@@ -304,7 +327,7 @@ export class ShadowBaker {
     gl.setClearColor(0xffffff, 1);
     for (let i = 0; i < samples; i++) {
       const n = into.count++;
-      lightDirection(n, this.shared.uLight.value);
+      lightDirection(n, this.light, this.turn, this.shared.uLight.value);
       this.shared.uJitter.value.set((halton(n, 7) - 0.5) * 2, (halton(n, 11) - 0.5) * 2).divideScalar(into.resolution);
       gl.setRenderTarget(into.mask);
       gl.clear();
@@ -359,6 +382,11 @@ export function shadowMaterial(baker: ShadowBaker): THREE.ShaderMaterial {
       uSquare: { value: 0 },
       uTint: { value: NEUTRAL_TINT.clone() },
       uTexel: { value: 1 / baker.quick.resolution },
+      uCrisp: { value: 0 },
+      uInRoom: { value: 0 },
+      uBounce: { value: new THREE.Color(1, 1, 1) },
+      uFloorLight: { value: null as THREE.Texture | null },
+      uToSet: { value: new THREE.Matrix4() },
     },
     vertexShader: PLANE_VERTEX,
     fragmentShader: PLANE_FRAGMENT,
@@ -369,13 +397,22 @@ export function shadowMaterial(baker: ShadowBaker): THREE.ShaderMaterial {
   });
 }
 
+const WHITE = new THREE.Color(1, 1, 1);
 /** Shadows in a bright room are never pure black. */
 const NEUTRAL_TINT = new THREE.Color(0.055, 0.05, 0.06);
 
-export function setTint(material: THREE.ShaderMaterial, tint?: string) {
-  const color = material.uniforms.uTint.value as THREE.Color;
-  if (tint) color.set(tint).multiplyScalar(0.3);
-  else color.copy(NEUTRAL_TINT);
+/** Fits the shadow to the surface it falls on and the light there. */
+export function setSurroundings(material: THREE.ShaderMaterial, light: LightSetup, tint?: THREE.Color, room?: RoomLight) {
+  const u = material.uniforms;
+  // The plane is drawn in display values, where a surface in half its light keeps about this much of its color.
+  if (tint) u.uTint.value.copy(tint).convertLinearToSRGB().multiplyScalar(0.12);
+  else u.uTint.value.copy(NEUTRAL_TINT);
+  u.uBounce.value.setRGB(1, 1, 1);
+  if (tint) u.uBounce.value.copy(tint).multiplyScalar(1 / Math.max(tint.r, tint.g, tint.b, 0.001)).lerp(WHITE, 0.35);
+  u.uCrisp.value = light.size < 0.2 ? 1 : 0;
+  u.uInRoom.value = room ? 1 : 0;
+  u.uFloorLight.value = room?.map ?? null;
+  if (room) u.uToSet.value = room.toSet;
 }
 
 /** Room for the footprint plus the shadow thrown by the height: centre x, centre z, half size, floor. */
@@ -398,6 +435,9 @@ export default function FloorShadow({
   clipRadius,
   clipSquare = false,
   tint,
+  light = STUDIO_LIGHT,
+  room,
+  lightTurn,
   shadesItself = false,
   floorY = 0,
   onReady,
@@ -413,7 +453,12 @@ export default function FloorShadow({
   clipRadius?: number;
   clipSquare?: boolean;
   /** Color of the surface, which its own bounced light gives to the shadow. */
-  tint?: string;
+  tint?: THREE.Color;
+  light?: LightSetup;
+  /** Set inside a room, whose own light and shade the shadow has to respect. */
+  room?: RoomLight;
+  /** How far the light has turned around the product, in radians. */
+  lightTurn: RefObject<number>;
   /** The target also has shadows on its own surfaces, which are redrawn when it changes. */
   shadesItself?: boolean;
   /** Height of the surface that receives the shadow. */
@@ -434,14 +479,14 @@ export default function FloorShadow({
   useEffect(() => () => material.dispose(), [material]);
   material.uniforms.uStrength.value = strength;
   material.uniforms.uSquare.value = clipSquare ? 1 : 0;
-  setTint(material, tint);
+  setSurroundings(material, light, tint, room);
   material.uniforms.uClip.value = clipRadius ? clipRadius / area.z : 2;
 
   const step = useRef((_finish: boolean, _slow?: boolean) => {});
   step.current = (finish, slow = false) => {
     if (!target.current) return;
     const { quick, final } = baker;
-    const changed = baker.sync(also?.current ? [target.current, also.current] : [target.current], area);
+    const changed = baker.sync(also?.current ? [target.current, also.current] : [target.current], area, light, lightTurn.current ?? 0);
     if (changed) {
       quick.count = final.count = 0;
       baker.bake(gl, quick, slow ? QUICK_SAMPLES / 4 : QUICK_SAMPLES);

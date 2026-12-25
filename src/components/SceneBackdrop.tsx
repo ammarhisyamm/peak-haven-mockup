@@ -1,9 +1,9 @@
-import { useEffect, useMemo, useRef, type RefObject } from 'react';
+import { useEffect, useMemo, useRef, useState, type MutableRefObject, type RefObject } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
 import FloorShadow, { type FloorShadowHandle } from './FloorShadow';
 import { getBackdrop, renderBackdrop, type Backdrop } from '../lib/backdrops';
-import { buildSet } from '../lib/setBuilder';
+import { buildSet, loadSet, type BuiltSet, type SetAssets } from '../lib/setBuilder';
 import type { StudioSet } from '../lib/studioSets';
 
 function useBackgroundTexture(backdrop: Backdrop | null) {
@@ -43,6 +43,36 @@ interface SetProps {
   moves: PropMoves;
   onMove: (index: number, shift: [number, number]) => void;
   onShadow: (handle: FloorShadowHandle) => () => void;
+  /** Receives the set once it stands, null when it goes. */
+  onSet: (built: BuiltSet | null) => void;
+  /** The light turns with the set, so the shadows always match the room. */
+  lightTurn: MutableRefObject<number>;
+}
+
+interface LoadedSet {
+  id: string;
+  set: StudioSet;
+  assets: SetAssets;
+}
+
+/** The latest set that finished loading; the one before stays up until then. */
+function useLoadedSet(backdrop: Backdrop | null): LoadedSet | null {
+  const [loaded, setLoaded] = useState<LoadedSet | null>(null);
+  useEffect(() => {
+    const set = backdrop?.set;
+    if (!set) {
+      setLoaded(null);
+      return;
+    }
+    let current = true;
+    loadSet(set)
+      .then((assets) => current && setLoaded({ id: backdrop.id, set, assets }))
+      .catch((error) => console.warn('The scene could not be loaded.', error));
+    return () => {
+      current = false;
+    };
+  }, [backdrop]);
+  return backdrop?.set ? loaded : null;
 }
 
 /** The camera can swing this far to either side before the set turns along with it. */
@@ -50,9 +80,31 @@ const FREE_TURN = THREE.MathUtils.degToRad(18);
 const POP_MS = 520;
 
 /** A 3D studio set around the product. Props can be dragged over the floor. */
-function StudioSetView({ id, set, bounds, productRef, shadowStrength, brightness, panMode, moves, onMove, onShadow }: SetProps & { id: string; set: StudioSet }) {
-  const built = useMemo(() => buildSet(set, bounds), [set, bounds]);
+function StudioSetView({
+  loaded: { id, set, assets },
+  bounds,
+  productRef,
+  shadowStrength,
+  brightness,
+  panMode,
+  moves,
+  onMove,
+  onShadow,
+  onSet,
+  lightTurn,
+}: SetProps & { loaded: LoadedSet }) {
+  const built = useMemo(() => buildSet(set, bounds, assets), [set, bounds, assets]);
+  useEffect(() => {
+    onSet(built);
+    return () => onSet(null);
+  }, [built, onSet]);
   useEffect(() => () => built.dispose(), [built]);
+  useEffect(
+    () => () => {
+      lightTurn.current = 0;
+    },
+    [lightTurn],
+  );
   built.setBrightness(brightness);
 
   const gl = useThree((s) => s.gl);
@@ -76,6 +128,7 @@ function StudioSetView({ id, set, bounds, productRef, shadowStrength, brightness
     if (Math.abs(away) > FREE_TURN) turn.current += away - Math.sign(away) * FREE_TURN;
     built.group.rotation.y = turn.current;
     built.updateTurn();
+    lightTurn.current = turn.current;
 
     // Props of a new scene rise into place one after the other.
     if (appeared.current.id !== id) {
@@ -85,8 +138,7 @@ function StudioSetView({ id, set, bounds, productRef, shadowStrength, brightness
     const age = performance.now() - appeared.current.at;
     built.pieces.forEach((mesh, i) => {
       const t = Math.min(Math.max((age - i * 60) / POP_MS, 0.001), 1);
-      const scale = mesh.userData.movable ? 1 - Math.pow(1 - t, 3) : 1;
-      mesh.scale.setScalar(built.unit * scale);
+      mesh.scale.setScalar(built.unit * (1 - Math.pow(1 - t, 3)));
     });
   });
 
@@ -100,10 +152,6 @@ function StudioSetView({ id, set, bounds, productRef, shadowStrength, brightness
     const pointer = new THREE.Vector2();
     const floor = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
     const spot = new THREE.Vector3();
-    const movable = built.pieces.filter((m) => m.userData.movable);
-    // On a phone an arch fills much of the picture; a finger there means to turn the view.
-    const small = movable.filter((m) => !m.userData.large);
-
     const aim = (e: PointerEvent) => {
       const box = el.getBoundingClientRect();
       pointer.set(((e.clientX - box.left) / box.width) * 2 - 1, 1 - ((e.clientY - box.top) / box.height) * 2);
@@ -112,7 +160,7 @@ function StudioSetView({ id, set, bounds, productRef, shadowStrength, brightness
     /** The prop under the pointer, unless the product or podium is in front of it. */
     const pick = (e: PointerEvent) => {
       aim(e);
-      const hit = ray.intersectObjects(e.pointerType === 'touch' ? small : movable, false)[0];
+      const hit = ray.intersectObjects(built.pieces, false)[0];
       if (!hit) return null;
       const blockers = [productRef.current, built.podium].filter((o) => o !== null);
       const blocked = ray.intersectObjects(blockers, true)[0];
@@ -191,7 +239,7 @@ function StudioSetView({ id, set, bounds, productRef, shadowStrength, brightness
   return (
     <>
       {shadowStrength > 0 && (
-        <FloorShadow target={rootRef} also={built.podium ? productRef : undefined} bounds={built.bounds} floorY={built.floorY - built.unit * 0.001} strength={shadowStrength * 0.9} tint={set.floor} onReady={onShadow} />
+        <FloorShadow target={rootRef} also={built.podium ? productRef : undefined} bounds={built.bounds} floorY={built.floorY - built.unit * 0.001} strength={shadowStrength} tint={built.floorColor} light={built.light} room={built.roomLight} lightTurn={lightTurn} onReady={onShadow} />
       )}
       <group ref={rootRef}>
         <primitive object={built.group} />
@@ -204,6 +252,6 @@ function StudioSetView({ id, set, bounds, productRef, shadowStrength, brightness
 export default function SceneBackdrop({ backdropId, ...props }: SetProps & { backdropId: string | null }) {
   const backdrop = getBackdrop(backdropId);
   useBackgroundTexture(backdrop);
-  if (!backdrop?.set) return null;
-  return <StudioSetView id={backdrop.id} set={backdrop.set} {...props} />;
+  const loaded = useLoadedSet(backdrop);
+  return loaded && <StudioSetView loaded={loaded} {...props} />;
 }

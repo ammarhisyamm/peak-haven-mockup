@@ -54,7 +54,7 @@ function BackdropTile({
         className={`relative aspect-3/2 overflow-hidden rounded-lg border transition ${
           active ? 'border-ring ring-2 ring-ring/30' : 'border-border group-hover:border-input'
         }`}
-        style={{ background: backdrop.set?.wall }}
+        style={{ background: backdrop.set?.wall.color }}
       >
         {src && <img src={src} alt="" className="h-full w-full object-cover duration-300 animate-in fade-in" />}
         {active && (
@@ -224,7 +224,7 @@ export default function BackgroundPicker({
   const current = getBackdrop(settings.backdrop);
   const [tab, setTab] = useState<Tab>(current?.kind ?? 'plain');
   const select = (backdrop: string) => onChange({ backdrop, transparentBg: false });
-  const hasProps = current?.set?.pieces.some((p) => p.shape !== 'curtain');
+  const hasProps = Boolean(current?.set?.pieces.length);
   const moved = Object.keys(settings.propMoves).length > 0;
   return (
     <div>

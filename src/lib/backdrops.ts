@@ -1,3 +1,4 @@
+import type { SurfaceId } from './rooms';
 import { Random, SET_THEMES, generateSet, makePalette, type SetTheme, type StudioSet } from './studioSets';
 
 /**
@@ -7,7 +8,6 @@ import { Random, SET_THEMES, generateSet, makePalette, type SetTheme, type Studi
  */
 
 export type BackdropKind = 'gradient' | 'pattern' | 'scene';
-export type FloorId = 'wood' | 'marble' | 'concrete' | 'linen' | 'sand' | 'terrazzo' | 'plain';
 
 export interface Backdrop {
   id: string;
@@ -20,7 +20,7 @@ export interface Backdrop {
 }
 
 /* ------------------------------------------------------------------ */
-/* Noise                                                              */
+/* Random numbers                                                     */
 /* ------------------------------------------------------------------ */
 
 function rng(seed: number) {
@@ -29,43 +29,6 @@ function rng(seed: number) {
     s = (s * 1664525 + 1013904223) >>> 0;
     return s / 4294967296;
   };
-}
-
-/** Tileable value noise on a `cells` grid. */
-function makeNoise(cells: number, seed: number) {
-  const r = rng(seed);
-  const grid = Array.from({ length: cells * cells }, () => r());
-  const at = (x: number, y: number) => grid[((y % cells) + cells) % cells * cells + (((x % cells) + cells) % cells)];
-  return (u: number, v: number) => {
-    const x = u * cells;
-    const y = v * cells;
-    const x0 = Math.floor(x);
-    const y0 = Math.floor(y);
-    const fx = x - x0;
-    const fy = y - y0;
-    const sx = fx * fx * (3 - 2 * fx);
-    const sy = fy * fy * (3 - 2 * fy);
-    const a = at(x0, y0) + (at(x0 + 1, y0) - at(x0, y0)) * sx;
-    const b = at(x0, y0 + 1) + (at(x0 + 1, y0 + 1) - at(x0, y0 + 1)) * sx;
-    return a + (b - a) * sy;
-  };
-}
-
-function fbm(noises: ((u: number, v: number) => number)[], u: number, v: number) {
-  let sum = 0;
-  let amp = 0.5;
-  let norm = 0;
-  for (const n of noises) {
-    sum += n(u, v) * amp;
-    norm += amp;
-    amp *= 0.5;
-  }
-  return sum / norm;
-}
-
-function hexToRgb(hex: string): [number, number, number] {
-  const n = parseInt(hex.slice(1), 16);
-  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
 }
 
 /* ------------------------------------------------------------------ */
@@ -348,9 +311,17 @@ function sparkles(ctx: CanvasRenderingContext2D, w: number, h: number) {
   vignette(ctx, w, h, 0.35);
 }
 
+/** Shade of the wall, for the moment before the room has loaded. */
+function backgroundOf(set: StudioSet): string[] {
+  const color = set.wall.color ?? NATURAL[set.wall.surface] ?? '#d8d4cd';
+  return [color, color];
+}
+
+const NATURAL: Partial<Record<SurfaceId, string>> = { wood: '#c39a6b', walnut: '#4d3626', tiles: '#dedbd6' };
+
 /** A 3D scene. Its flat background only shows past the edges of the set. */
 function scene(id: string, label: string, set: StudioSet): Backdrop {
-  return { id, label, kind: 'scene', draw: linear([set.wall, set.wall]), set };
+  return { id, label, kind: 'scene', draw: linear(backgroundOf(set)), set };
 }
 
 export const BACKDROPS: Backdrop[] = [
@@ -360,14 +331,13 @@ export const BACKDROPS: Backdrop[] = [
   { id: 'p-moqzuno-violet', label: 'Violet flow', kind: 'pattern', draw: brandSquiggle('#0d0d1d', '#7657ff', 52) },
   { id: 'p-moqzuno-spark', label: 'Sparkle grid', kind: 'pattern', draw: sparkles },
   scene('s-moqzuno', 'Moqzuno stage', {
-    wall: '#1f1f42',
-    floor: '#23234a',
-    gobo: 'none',
-    podium: { style: 'steps', color: '#3a3a72' },
+    room: 'plinths',
+    wall: { surface: 'plaster', color: '#5a3fd6' },
+    floor: { surface: 'slate' },
+    podium: { style: 'steps', paint: { surface: 'concrete', color: '#3b3478' } },
     pieces: [
-      { shape: 'disc', color: '#7657ff', size: 1.15, x: -0.35, z: -2.1, height: 1 },
-      { shape: 'cylinder', color: '#5b43c9', size: 0.3, height: 1.1, angle: -64, gap: 0.2 },
-      { shape: 'ball', color: '#caff5c', size: 0.2, angle: 98, gap: 0.18 },
+      { shape: 'cylinder', paint: { surface: 'plaster', color: '#7657ff' }, size: 0.3, height: 1.1, angle: -62, gap: 0.2 },
+      { shape: 'ball', paint: { surface: 'plaster', color: '#caff5c' }, size: 0.2, angle: 98, gap: 0.2, shiny: true },
     ],
   }),
 
@@ -394,101 +364,112 @@ export const BACKDROPS: Backdrop[] = [
 
   // 3D scenes
   scene('s-wood', 'Wooden table', {
-    wall: '#eadccb',
-    floor: '#e2cfb8',
-    surface: { id: 'wood', color: '#c89a6c', tile: 3.2 },
-    gobo: 'window',
-    podium: { style: 'none', color: '#ffffff' },
+    room: 'window',
+    wall: { surface: 'plaster', color: '#eadfce' },
+    floor: { surface: 'wood' },
+    podium: { style: 'none', paint: { surface: 'wood' } },
     pieces: [
-      { shape: 'branch', color: '#f3ece2', accent: '#7f8f6b', size: 0.24, height: 2, angle: -62, gap: 0.35, seed: 5 },
+      { shape: 'branch', paint: { surface: 'plaster', color: '#f3ece2' }, size: 0.25, height: 2.1, angle: -62, gap: 0.4, leaf: '#77875f', shiny: true, seed: 5 },
+      { shape: 'stone', paint: { surface: 'travertine' }, size: 0.13, angle: 110, gap: 0.5, seed: 3 },
     ],
   }),
   scene('s-marble', 'Marble', {
-    wall: '#e9e7e4',
-    floor: '#efeeec',
-    surface: { id: 'marble', color: '#ffffff', tile: 4 },
-    gobo: 'window',
-    podium: { style: 'none', color: '#ffffff' },
+    room: 'window',
+    wall: { surface: 'plaster', color: '#e6e1da' },
+    floor: { surface: 'marble' },
+    podium: { style: 'none', paint: { surface: 'marble' } },
     pieces: [
-      { shape: 'arch', color: '#dcd7d0', size: 1.1, height: 2.6, x: -0.5, z: -2.2 },
-      { shape: 'ball', color: '#d9cdbf', size: 0.2, angle: 96, gap: 0.3 },
+      { shape: 'branch', paint: { surface: 'plaster', color: '#e9e4dc' }, size: 0.22, height: 1.9, angle: 48, gap: 0.4, leaf: '#8a9678', seed: 9 },
+      { shape: 'ball', paint: { surface: 'travertine' }, size: 0.19, angle: -104, gap: 0.4 },
     ],
   }),
   scene('s-concrete', 'Concrete', {
-    wall: '#d3cfca',
-    floor: '#d0ccc7',
-    surface: { id: 'concrete', color: '#cbc7c1', tile: 4 },
-    gobo: 'blinds',
-    podium: { style: 'block', color: '#dedad5' },
+    room: 'steps',
+    wall: { surface: 'concrete', color: '#c9c6c1' },
+    floor: { surface: 'concrete' },
+    podium: { style: 'block', paint: { surface: 'concrete', color: '#dcd9d4' } },
     pieces: [
-      { shape: 'cube', color: '#c5c0ba', size: 0.32, height: 1.2, angle: -62, gap: 0.2 },
+      { shape: 'cairn', paint: { surface: 'slate' }, size: 0.2, angle: 98, gap: 0.3, seed: 7 },
     ],
   }),
   scene('s-linen', 'Linen', {
-    wall: '#efe7da',
-    floor: '#efe7da',
-    surface: { id: 'linen', color: '#efe6d8', tile: 0.9 },
-    gobo: 'leaves',
-    podium: { style: 'none', color: '#ffffff' },
+    room: 'curtain',
+    wall: { surface: 'linen', color: '#ece3d4' },
+    floor: { surface: 'linen', color: '#efe7da' },
+    podium: { style: 'disc', paint: { surface: 'travertine' } },
     pieces: [
-      { shape: 'curtain', color: '#f0e8dc', size: 9, height: 9, x: 0, z: -2.5, seed: 3 },
+      { shape: 'pearls', paint: { surface: 'plaster', color: '#f6f1e8' }, size: 0.09, angle: 138, gap: 0.25, shiny: true },
     ],
   }),
   scene('s-sand', 'Beach', {
-    wall: '#cfe3ee',
-    floor: '#ecdcbf',
-    surface: { id: 'sand', color: '#ecd9b4', tile: 3 },
-    gobo: 'leaves',
-    podium: { style: 'none', color: '#ffffff' },
+    room: 'leaves',
+    wall: { surface: 'plaster', color: '#f0e2cb' },
+    floor: { surface: 'sand' },
+    podium: { style: 'none', paint: { surface: 'sand' } },
     pieces: [
-      { shape: 'stone', color: '#d8c7ab', size: 0.32, angle: -68, gap: 0.35, seed: 3 },
-      { shape: 'stone', color: '#c9b79b', size: 0.15, angle: 104, gap: 0.3, seed: 8 },
+      { shape: 'stone', paint: { surface: 'travertine' }, size: 0.3, angle: -64, gap: 0.4, seed: 3 },
+      { shape: 'stone', paint: { surface: 'concrete' }, size: 0.14, angle: 108, gap: 0.35, seed: 8 },
     ],
   }),
   scene('s-terrazzo', 'Terrazzo floor', {
-    wall: '#f1e6da',
-    floor: '#f1eae1',
-    surface: { id: 'terrazzo', color: '#f3ede5', tile: 2.2 },
-    gobo: 'none',
-    podium: { style: 'block', color: '#f8f3ec' },
+    room: 'arches',
+    wall: { surface: 'plaster', color: '#e8b8a2' },
+    floor: { surface: 'terrazzo' },
+    podium: { style: 'block', paint: { surface: 'plaster', color: '#f5efe6' } },
     pieces: [
-      { shape: 'arch', color: '#e3a58f', size: 1, height: 2.4, x: -0.4, z: -2.2 },
-      { shape: 'dome', color: '#9dbcaa', size: 0.26, angle: 98, gap: 0.2 },
+      { shape: 'dome', paint: { surface: 'plaster', color: '#9dbcaa' }, size: 0.24, angle: 98, gap: 0.25 },
     ],
   }),
   scene('s-podium-pink', 'Pink podium', {
-    wall: '#f6cbd5',
-    floor: '#f8d3dc',
-    gobo: 'none',
-    podium: { style: 'disc', color: '#fcecf0' },
+    room: 'arches',
+    wall: { surface: 'plaster', color: '#f3bfca' },
+    floor: { surface: 'plaster', color: '#f6cbd4' },
+    podium: { style: 'disc', paint: { surface: 'marble' } },
     pieces: [
-      { shape: 'doorway', color: '#fae0e7', size: 1.35, height: 2.8, x: 0.1, z: -1.9 },
-      { shape: 'ball', color: '#ef9fb4', size: 0.24, angle: 98, gap: 0.15 },
-      { shape: 'cylinder', color: '#f3b3c3', size: 0.24, height: 0.7, angle: -96, gap: 0.2 },
+      { shape: 'ball', paint: { surface: 'plaster', color: '#ef9fb4' }, size: 0.23, angle: 98, gap: 0.2, shiny: true },
+      { shape: 'cylinder', paint: { surface: 'plaster', color: '#fae0e7' }, size: 0.24, height: 0.7, angle: -106, gap: 0.2 },
     ],
   }),
   scene('s-podium-sage', 'Sage podium', {
-    wall: '#c9d8c5',
-    floor: '#d0ddcc',
-    gobo: 'leaves',
-    podium: { style: 'disc', color: '#eaf1e8' },
+    room: 'leaves',
+    wall: { surface: 'plaster', color: '#bccdb6' },
+    floor: { surface: 'plaster', color: '#c6d5c0' },
+    podium: { style: 'disc', paint: { surface: 'travertine' } },
     pieces: [
-      { shape: 'branch', color: '#f0f3ec', accent: '#7d9a78', size: 0.24, height: 2, angle: -62, gap: 0.25, seed: 12 },
-      { shape: 'cairn', color: '#b3c6ae', size: 0.26, angle: 98, gap: 0.2, seed: 4 },
+      { shape: 'branch', paint: { surface: 'plaster', color: '#f0f3ec' }, size: 0.24, height: 2, angle: -60, gap: 0.25, leaf: '#6f8d69', seed: 12 },
+      { shape: 'cairn', paint: { surface: 'travertine' }, size: 0.24, angle: 98, gap: 0.25, seed: 4 },
+    ],
+  }),
+  scene('s-tiles', 'Bathroom', {
+    room: 'window',
+    wall: { surface: 'tiles' },
+    floor: { surface: 'tiles' },
+    podium: { style: 'disc', paint: { surface: 'marble' } },
+    pieces: [
+      { shape: 'branch', paint: { surface: 'plaster', color: '#e6e2dc' }, size: 0.22, height: 1.8, angle: -62, gap: 0.3, leaf: '#7e9271', shiny: true, seed: 2 },
+    ],
+  }),
+  scene('s-slats', 'Wood slats', {
+    room: 'slats',
+    wall: { surface: 'wood' },
+    floor: { surface: 'travertine' },
+    podium: { style: 'disc', paint: { surface: 'walnut' } },
+    pieces: [
+      { shape: 'cairn', paint: { surface: 'travertine' }, size: 0.22, angle: 96, gap: 0.3, seed: 6 },
     ],
   }),
   scene('s-sweep', 'Studio sweep', {
-    wall: '#e4e8ee',
-    floor: '#e9ecf1',
-    gobo: 'none',
-    podium: { style: 'none', color: '#ffffff' },
+    room: 'studio',
+    wall: { surface: 'plaster', color: '#e6e8ec' },
+    floor: { surface: 'plaster', color: '#e6e8ec' },
+    podium: { style: 'none', paint: { surface: 'plaster' } },
     pieces: [],
   }),
   scene('s-dark', 'Dark studio', {
-    wall: '#2c323d',
-    floor: '#323945',
-    gobo: 'window',
-    podium: { style: 'none', color: '#ffffff' },
+    room: 'slats',
+    wall: { surface: 'walnut' },
+    floor: { surface: 'slate' },
+    podium: { style: 'block', paint: { surface: 'slate' } },
     pieces: [],
   }),
 ];
@@ -579,109 +560,5 @@ export function renderBackdrop(backdrop: Backdrop, w: number, h: number): HTMLCa
   canvas.width = Math.max(1, Math.round(w));
   canvas.height = Math.max(1, Math.round(h));
   backdrop.draw(canvas.getContext('2d')!, canvas.width, canvas.height);
-  return canvas;
-}
-
-/* ------------------------------------------------------------------ */
-/* Floor textures                                                     */
-/* ------------------------------------------------------------------ */
-
-const floorCache = new Map<string, HTMLCanvasElement>();
-
-/** Tileable floor texture (sRGB color), cached for the app's lifetime. */
-export function floorCanvas(id: FloorId, base: string): HTMLCanvasElement {
-  const key = `${id}:${base}`;
-  const hit = floorCache.get(key);
-  if (hit) return hit;
-  const size = 1024;
-  const canvas = document.createElement('canvas');
-  canvas.width = canvas.height = size;
-  const ctx = canvas.getContext('2d')!;
-  const img = ctx.createImageData(size, size);
-  const [br, bg, bb] = hexToRgb(base);
-  const n1 = makeNoise(4, 1);
-  const n2 = makeNoise(8, 2);
-  const n3 = makeNoise(16, 3);
-  const n4 = makeNoise(64, 4);
-  const fine = makeNoise(256, 5);
-  const r = rng(9);
-
-  for (let y = 0; y < size; y++) {
-    for (let x = 0; x < size; x++) {
-      const u = x / size;
-      const v = y / size;
-      let k = 1;
-      let tint: [number, number, number] | null = null;
-      switch (id) {
-        case 'wood': {
-          // Planks along u; each has its own shade and long, faint grain.
-          const planks = 4;
-          const pv = v * planks;
-          const plank = Math.floor(pv);
-          const edge = Math.min(pv - plank, 1 - (pv - plank));
-          const pu = (u + plank * 0.37) % 1;
-          const rings = 0.5 + 0.5 * Math.sin((pv * 5 + fbm([n1, n2], pu, v) * 5 + plank) * Math.PI * 2);
-          const fibre = fine(pu * 0.25, v) * 0.6 + n4(pu * 0.5, v * 2) * 0.4;
-          k = (0.9 + rings * 0.05 + (fibre - 0.5) * 0.12) * (0.96 + ((plank * 0.37) % 0.09)) * (0.72 + 0.28 * Math.min(edge / 0.018, 1));
-          break;
-        }
-        case 'marble': {
-          // Veins fade in and out and sit in soft grey clouds.
-          const t = fbm([n1, n1, n2, n3], u, v);
-          const line = Math.abs(Math.sin((u + v * 2 + t * 1.5) * Math.PI * 2));
-          const strength = Math.min(Math.max((n1(v, u) - 0.35) * 2.2, 0), 1);
-          const vein = (Math.pow(1 - line, 9) * 0.17 + Math.pow(1 - line, 2) * 0.05) * strength;
-          k = 0.965 - vein - Math.max(fbm([n1, n2], v, u) - 0.5, 0) * 0.1;
-          tint = [k * 250, k * 249, k * 248];
-          break;
-        }
-        case 'concrete': {
-          k = 0.97 + (fbm([n2, n3, n4], u, v) - 0.5) * 0.12 + (fine(u, v) - 0.5) * 0.035;
-          break;
-        }
-        case 'linen': {
-          const weave = Math.sin(u * Math.PI * 2 * 96) * Math.sin(v * Math.PI * 2 * 96);
-          k = 0.97 + weave * 0.03 + (fine(u, v * 0.25) - 0.5) * 0.04 + (fine(u * 0.25, v) - 0.5) * 0.04;
-          break;
-        }
-        case 'sand': {
-          const ripple = Math.sin((v * 9 + fbm([n1, n2], u, v) * 2.6) * Math.PI * 2) * 0.022;
-          k = 0.97 + ripple + (r() - 0.5) * 0.07 + (n3(u, v) - 0.5) * 0.04;
-          break;
-        }
-        case 'terrazzo': {
-          k = 0.97 + (n4(u, v) - 0.5) * 0.04;
-          break;
-        }
-        case 'plain':
-          k = 0.97 + (n3(u, v) - 0.5) * 0.04;
-          break;
-      }
-      const i = (y * size + x) * 4;
-      const c = tint ?? [br * k, bg * k, bb * k];
-      img.data[i] = Math.min(255, c[0]);
-      img.data[i + 1] = Math.min(255, c[1]);
-      img.data[i + 2] = Math.min(255, c[2]);
-      img.data[i + 3] = 255;
-    }
-  }
-  ctx.putImageData(img, 0, 0);
-
-  if (id === 'terrazzo') {
-    const chips = ['#dba596', '#a9c0b0', '#8d8f9f', '#e6cfa4', '#ffffff'];
-    for (let i = 0; i < 900; i++) {
-      const x = r() * size;
-      const y = r() * size;
-      const s = 2 + r() * 7;
-      ctx.fillStyle = chips[i % chips.length];
-      ctx.beginPath();
-      for (let k = 0; k < 5; k++) {
-        const a = (k / 5) * Math.PI * 2 + r();
-        ctx.lineTo(x + Math.cos(a) * s, y + Math.sin(a) * s * (0.6 + r() * 0.6));
-      }
-      ctx.fill();
-    }
-  }
-  floorCache.set(key, canvas);
   return canvas;
 }

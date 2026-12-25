@@ -1,9 +1,9 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { floorCanvas } from './backdrops';
-import { KEY_LIGHT } from './light';
-import { Random, type GoboId, type Piece, type PodiumStyle, type StudioSet } from './studioSets';
+import { KEY_LIGHT, STUDIO_LIGHT, SUN_LIGHT, type LightSetup } from './light';
+import { FLOOR_LIGHT, SURFACES, loadRoom, loadSurface, type RoomAssets, type SurfaceAssets, type SurfaceId } from './rooms';
+import { Random, type Paint, type Piece, type PodiumStyle, type StudioSet } from './studioSets';
 
 /** Turns a StudioSet into three.js objects. Used by the viewport and by the small previews alike. */
 
@@ -54,28 +54,6 @@ function roundCylinder(bottom: number, top: number, height: number, bevel: numbe
 
 function roundBox(w: number, h: number, d: number, bevel: number): THREE.BufferGeometry {
   return new RoundedBoxGeometry(w, h, d, 5, Math.min(bevel, w / 2.01, h / 2.01, d / 2.01)).translate(0, h / 2, 0);
-}
-
-function archShape(half: number, height: number): THREE.Shape {
-  const s = new THREE.Shape();
-  s.moveTo(-half, 0);
-  s.lineTo(-half, height - half);
-  s.absarc(0, height - half, half, Math.PI, 0, true);
-  s.lineTo(half, 0);
-  s.closePath();
-  return s;
-}
-
-function extrude(shape: THREE.Shape, depth: number, bevel: number): THREE.BufferGeometry {
-  return new THREE.ExtrudeGeometry(shape, {
-    depth: depth - bevel * 2,
-    bevelEnabled: true,
-    bevelThickness: bevel,
-    bevelSize: bevel,
-    bevelOffset: -bevel,
-    bevelSegments: 5,
-    curveSegments: 48,
-  }).translate(0, 0, -depth / 2 + bevel);
 }
 
 function stone(size: number, r: Random): THREE.BufferGeometry {
@@ -165,26 +143,9 @@ function vaseWithBranches(size: number, height: number, color: string, leafColor
   return merged(parts);
 }
 
-/** Hanging cloth: soft vertical folds that vary along the wall. */
-function curtain(half: number, height: number, seed: number): THREE.BufferGeometry {
-  const g = new THREE.PlaneGeometry(half * 2, height, 420, 6).translate(0, height / 2, 0);
-  const pos = g.attributes.position;
-  const r = new Random(seed);
-  const a = r.range(0, 6.28);
-  const b = r.range(0, 6.28);
-  for (let i = 0; i < pos.count; i++) {
-    const x = pos.getX(i);
-    const y = pos.getY(i) / height;
-    const u = x * 5.2 + Math.sin(x * 1.3 + a) * 1.5 + Math.sin(x * 0.55 + b) * 1.1 + y * 0.25;
-    const fold = Math.sin(u) * 0.11 + Math.sin(u * 2.1 + a) * 0.025;
-    pos.setZ(i, fold * (1.1 - y * 0.2));
-  }
-  g.computeVertexNormals();
-  return g;
-}
-
 function pieceGeometry(piece: Piece): THREE.BufferGeometry {
-  const { shape, color, size } = piece;
+  const { shape, size } = piece;
+  const color = piece.paint.color ?? '#ffffff';
   const height = piece.height ?? size * 2;
   const r = new Random(piece.seed ?? 1);
   const one = (g: THREE.BufferGeometry) => merged([part(g, color)]);
@@ -218,41 +179,13 @@ function pieceGeometry(piece: Piece): THREE.BufferGeometry {
     case 'stairs':
       return merged([0, 1, 2].map((i) => part(roundBox(size * 1.7, (height * (i + 1)) / 3, size * 0.7, size * 0.07), color, at(0, 0, size * 0.62 * (1 - i)))));
     case 'branch':
-      return vaseWithBranches(size, height, color, piece.accent ?? color, r);
-    case 'cloud':
-      return merged(
-        [[0, 0.42, 0, 0.42], [-0.46, 0.3, 0.04, 0.3], [0.47, 0.32, -0.02, 0.32], [-0.2, 0.62, -0.05, 0.3], [0.24, 0.6, 0.05, 0.28], [0.05, 0.26, 0.24, 0.26], [-0.78, 0.19, 0.02, 0.19], [0.8, 0.2, 0.03, 0.2]].map(
-          ([x, y, z, s]) => part(new THREE.SphereGeometry(s * size, 40, 28), color, at(x * size, y * size, z * size)),
-        ),
-      );
+      return vaseWithBranches(size, height, color, piece.leaf ?? color, r);
     case 'pearls':
       return merged(
         [[0, 0, 1], [2.3, 0.5, 0.7], [1, -1.9, 0.5], [-2, 0.8, 0.6]].map(([x, z, k]) =>
           part(new THREE.SphereGeometry(size * k, 40, 28), color, at(x * size, size * k, z * size)),
         ),
       );
-    case 'arch':
-      return one(extrude(archShape(size, height), 0.22, 0.035));
-    case 'doorway': {
-      // One outline around the opening, so both legs end cleanly on the floor.
-      const inner = size * 0.7;
-      const s = new THREE.Shape();
-      s.moveTo(-size, 0);
-      s.lineTo(-size, height - size);
-      s.absarc(0, height - size, size, Math.PI, 0, true);
-      s.lineTo(size, 0);
-      s.lineTo(inner, 0);
-      s.lineTo(inner, height - size);
-      s.absarc(0, height - size, inner, 0, Math.PI, false);
-      s.lineTo(-inner, 0);
-      s.closePath();
-      return one(extrude(s, 0.42, 0.035));
-    }
-    case 'disc':
-      // Stands behind the podium with its centre at `height`; the lower part is hidden by the floor.
-      return one(extrude(new THREE.Shape().absarc(0, 0, size, 0, Math.PI * 2, false) as unknown as THREE.Shape, 0.14, 0.035).translate(0, height, 0));
-    case 'panel':
-      return one(roundBox(size * 2, height, 0.16, 0.05));
     case 'pillar': {
       const g = new THREE.CylinderGeometry(size * 0.84, size * 0.84, height, 192, 1, true).translate(0, height / 2, 0);
       const pos = g.attributes.position;
@@ -269,8 +202,6 @@ function pieceGeometry(piece: Piece): THREE.BufferGeometry {
         part(roundCylinder(size, size, cap, cap * 0.35), color, at(0, height - cap, 0)),
       ]);
     }
-    case 'curtain':
-      return one(curtain(size, height, piece.seed ?? 1));
   }
 }
 
@@ -336,174 +267,87 @@ function podiumGeometry(style: PodiumStyle, size: PodiumSize, color: string, r: 
 }
 
 /* ------------------------------------------------------------------ */
-/* Light patterns                                                     */
+/* Shaders                                                            */
 /* ------------------------------------------------------------------ */
 
-const goboCache = new Map<GoboId, THREE.Texture>();
+const vec = (v: THREE.Vector3) => `vec3(${v.toArray().map((n) => n.toFixed(5)).join()})`;
 
-/** Blurs a square grayscale image in place; blurring by hand because Safari has no canvas filters. */
-function blurGray(px: Float32Array, n: number, radius: number) {
-  const line = new Float32Array(n);
-  for (let pass = 0; pass < 3; pass++) {
-    for (const [step, stride] of [[1, n], [n, 1]]) {
-      for (let row = 0; row < n; row++) {
-        const o = row * stride;
-        let sum = 0;
-        const get = (i: number) => px[o + Math.min(Math.max(i, 0), n - 1) * step];
-        for (let i = -radius; i <= radius; i++) sum += get(i);
-        for (let i = 0; i < n; i++) {
-          line[i] = sum / (radius * 2 + 1);
-          sum += get(i + radius + 1) - get(i - radius);
-        }
-        for (let i = 0; i < n; i++) px[o + i * step] = line[i];
-      }
-    }
-  }
-}
-
-/** The shape of the light falling into the set: white is lit. */
-export function goboTexture(id: GoboId): THREE.Texture | null {
-  if (id === 'none') return null;
-  const hit = goboCache.get(id);
-  if (hit) return hit;
-  const n = 512;
-  const canvas = document.createElement('canvas');
-  canvas.width = canvas.height = n;
-  const ctx = canvas.getContext('2d')!;
-  const r = new Random(7);
-  ctx.fillStyle = id === 'leaves' ? '#fff' : '#000';
-  ctx.fillRect(0, 0, n, n);
-  if (id === 'window') {
-    ctx.fillStyle = '#fff';
-    for (let i = 0; i < 3; i++) for (let j = 0; j < 4; j++) ctx.fillRect(92 + i * 112, 48 + j * 106, 100, 94);
-  } else if (id === 'blinds') {
-    ctx.fillStyle = '#fff';
-    for (let j = 0; j < 13; j++) ctx.fillRect(70, 40 + j * 34, 372, 18);
-  } else {
-    // Palm fronds reaching in from the corners.
-    ctx.fillStyle = '#000';
-    const frond = (x: number, y: number, heading: number, length: number) => {
-      const turn = r.range(-0.5, 0.5);
-      for (let i = 4; i < 26; i++) {
-        const t = i / 26;
-        const a = heading + turn * t;
-        const px = x + Math.cos(a) * length * t;
-        const py = y + Math.sin(a) * length * t;
-        for (const side of [-1, 1]) {
-          ctx.save();
-          ctx.translate(px, py);
-          ctx.rotate(a + side * (1.05 - t * 0.6));
-          ctx.beginPath();
-          ctx.ellipse(length * 0.2 * (1.15 - t * 0.7), 0, length * 0.2 * (1.15 - t * 0.7), length * 0.017, 0, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.restore();
-        }
-      }
-    };
-    frond(-30, 90, 0.35, 380);
-    frond(60, -40, 1.15, 360);
-    frond(540, 140, 2.7, 340);
-    frond(520, 540, -2.5, 330);
-    frond(-20, 470, -0.35, 280);
-  }
-  const image = ctx.getImageData(0, 0, n, n);
-  const px = new Float32Array(n * n);
-  for (let i = 0; i < px.length; i++) px[i] = image.data[i * 4];
-  blurGray(px, n, id === 'leaves' ? 5 : id === 'blinds' ? 3 : 6);
-  for (let i = 0; i < px.length; i++) image.data[i * 4] = image.data[i * 4 + 1] = image.data[i * 4 + 2] = px[i];
-  ctx.putImageData(image, 0, 0);
-  const t = new THREE.CanvasTexture(canvas);
-  if (id === 'leaves') t.wrapS = t.wrapT = THREE.MirroredRepeatWrapping;
-  goboCache.set(id, t);
-  return t;
-}
-
-const LIGHT_SIDE = new THREE.Vector3(KEY_LIGHT.z, 0, -KEY_LIGHT.x).normalize();
-const LIGHT_UP = new THREE.Vector3().crossVectors(KEY_LIGHT, LIGHT_SIDE);
-
-/** Shared by everything in the set, so one pattern of light falls over wall, floor and props together. */
-const GOBO_GLSL = /* glsl */ `
-  uniform sampler2D uGobo;
-  uniform float uGoboMix;
-  // p: position in the set, in product radii above the floor.
-  float setLight(vec3 p) {
-    vec2 q = vec2(dot(p, vec3(${LIGHT_SIDE.toArray().map((v) => v.toFixed(5)).join()})), dot(p, vec3(${LIGHT_UP.toArray().map((v) => v.toFixed(5)).join()})));
-    float lit = texture2D(uGobo, (q - vec2(1.5, 1.5)) / 5.2 + 0.5).r;
-    return mix(1.0, mix(0.86, 1.05, lit), uGoboMix);
+/** Light on a point of the set, read from the floor's light picture along the sun's direction. */
+export const ROOM_LIGHT_GLSL = /* glsl */ `
+  uniform sampler2D uFloorLight;
+  vec3 roomLight(vec3 p) {
+    vec2 q = p.xz - ${vec(KEY_LIGHT)}.xz * max(p.y, 0.0) / ${KEY_LIGHT.y.toFixed(5)};
+    vec2 uv = (q - vec2(${FLOOR_LIGHT[0].toFixed(1)}, ${FLOOR_LIGHT[3].toFixed(1)})) / vec2(${(FLOOR_LIGHT[1] - FLOOR_LIGHT[0]).toFixed(1)}, ${(FLOOR_LIGHT[2] - FLOOR_LIGHT[3]).toFixed(1)});
+    return texture2D(uFloorLight, clamp(uv, 0.002, 0.998)).rgb * 2.0;
   }`;
 
-/* ------------------------------------------------------------------ */
-/* Stage: one seamless surface, floor curving into wall               */
-/* ------------------------------------------------------------------ */
-
-const WALL_Z = 4;
-const CURVE = 1.7;
-
-function stageGeometry(): THREE.BufferGeometry {
-  const profile: [number, number][] = [[0, 16], [0, 4], [0, 0], [0, -WALL_Z + CURVE - 0.4]];
-  for (let i = 0; i <= 24; i++) {
-    const a = (i / 24) * (Math.PI / 2);
-    profile.push([CURVE - Math.cos(a) * CURVE, -WALL_Z + CURVE - 0.4 - Math.sin(a) * CURVE]);
+/** A surface laid onto any shape from its three sides. */
+const SURFACE_GLSL = /* glsl */ `
+  uniform sampler2D uSurface;
+  uniform float uTile;
+  uniform float uGrain;
+  uniform vec3 uGain;
+  vec3 surfaceColor(vec3 p, vec3 n) {
+    vec3 w = pow(abs(n), vec3(6.0));
+    w /= w.x + w.y + w.z;
+    vec2 zy = mix(p.zy, p.yz, uGrain);
+    vec2 xy = mix(p.xy, p.yx, uGrain);
+    vec3 c = texture2D(uSurface, p.xz / uTile).rgb * w.y + texture2D(uSurface, zy / uTile + 0.31).rgb * w.x + texture2D(uSurface, xy / uTile + 0.17).rgb * w.z;
+    return c * uGain;
   }
-  profile.push([16, -WALL_Z - 0.4]);
-  const positions: number[] = [];
-  const indices: number[] = [];
-  profile.forEach(([y, z]) => positions.push(-24, y, z, 24, y, z));
-  for (let i = 0; i < profile.length - 1; i++) {
-    const a = i * 2;
-    indices.push(a, a + 1, a + 2, a + 1, a + 3, a + 2);
-  }
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-  g.setIndex(indices);
-  return g;
-}
+  // Bright tops level off gently instead of turning flat white.
+  vec3 shoulder(vec3 c) {
+    return min(c, 0.72) + 0.24 * (1.0 - exp(-max(c - 0.72, 0.0) / 0.24));
+  }`;
 
-const STAGE_VERTEX = /* glsl */ `
+const ROOM_VERTEX = /* glsl */ `
+  uniform mat4 uMirrorMatrix;
   varying vec3 vP;
-  varying vec3 vWorld;
+  varying vec3 vN;
+  varying vec2 vUv;
+  varying vec4 vMirror;
+  varying vec3 vToEye;
   void main() {
     vP = position;
+    vN = normal;
+    vUv = uv;
     vec4 w = modelMatrix * vec4(position, 1.0);
-    vWorld = w.xyz;
+    vMirror = uMirrorMatrix * w;
+    vToEye = cameraPosition - w.xyz;
     gl_Position = projectionMatrix * viewMatrix * w;
   }`;
 
-const MAX_BACKS = 3;
-
-const STAGE_FRAGMENT = /* glsl */ `
-  uniform vec3 uWall;
-  uniform vec3 uFloor;
+const ROOM_FRAGMENT = /* glsl */ `
+  uniform sampler2D uLight;
+  uniform vec3 uBounce;
   uniform float uBrightness;
-  uniform sampler2D uSurface;
-  uniform float uSurfaceMix;
-  uniform float uTile;
-  uniform vec4 uBack[${MAX_BACKS}];   // centre x, centre y, half width, half height
-  uniform vec2 uBackSoft[${MAX_BACKS}]; // corner radius, blur
+  uniform sampler2D uMirror;
+  uniform float uGloss;
   varying vec3 vP;
-  varying vec3 vWorld;
-  ${GOBO_GLSL}
-  float backShadow(vec2 p, vec4 b, vec2 soft) {
-    vec2 q = abs(p - b.xy) - b.zw + soft.x;
-    float d = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - soft.x;
-    return 1.0 - smoothstep(-soft.y, soft.y, d);
-  }
+  varying vec3 vN;
+  varying vec2 vUv;
+  varying vec4 vMirror;
+  varying vec3 vToEye;
+  ${SURFACE_GLSL}
   void main() {
-    float up = smoothstep(0.0, 2.2, vP.y + max(-vP.z - 1.2, 0.0) * 0.5);
-    vec3 color = mix(uFloor, uWall, up);
-    // Textured floors keep their detail near the product and melt into the wall behind it.
-    float near = (1.0 - smoothstep(1.0, 3.3, -vP.z)) * (1.0 - smoothstep(5.0, 11.0, abs(vP.x))) * uSurfaceMix;
-    if (near > 0.0) color = mix(color, texture2D(uSurface, vWorld.xz / uTile).rgb, near);
-    // A large soft light on the middle of the set, falling off to the sides.
-    float d = length(vec3(vP.x * 0.8, vP.y - 0.9, (vP.z + 0.8) * 0.45));
-    float light = mix(0.74, 1.08, 1.0 / (1.0 + d * d * 0.045));
-    // Less light reaches into the curve.
-    light *= 1.0 - 0.05 * exp(-pow((vP.y - 0.35) * 1.6, 2.0)) * smoothstep(1.8, 3.6, -vP.z);
-    // Backdrop pieces shade the wall; on the floor the baked shadow takes over.
-    float onWall = smoothstep(0.0, 1.4, vP.y);
-    for (int i = 0; i < ${MAX_BACKS}; i++) if (uBack[i].z > 0.0) light *= 1.0 - 0.2 * onWall * backShadow(vP.xy, uBack[i], uBackSoft[i]);
-    light *= setLight(vP);
-    gl_FragColor = vec4(min(color * light * uBrightness, 1.0), 1.0);
+    vec3 light = texture2D(uLight, clamp(vUv, 0.002, 0.998)).rgb * 2.0;
+    // Light in the shade has bounced off the colored walls.
+    light *= mix(uBounce, vec3(1.0), smoothstep(0.35, 0.95, light.g));
+    vec3 color = surfaceColor(vP, normalize(vN)) * light;
+    if (uGloss > 0.0) {
+      float facing = clamp(normalize(vToEye).y, 0.0, 1.0);
+      float fresnel = (0.04 + 0.96 * pow(1.0 - facing, 5.0)) * uGloss;
+      vec2 uv = vMirror.xy / vMirror.w;
+      // Fine wear spreads the reflection.
+      float spread = 0.006 * (1.2 - uGloss);
+      vec3 mirror = vec3(0.0);
+      for (int i = 0; i < 6; i++) {
+        float a = float(i) * 2.4;
+        mirror += texture2D(uMirror, uv + vec2(cos(a), sin(a)) * spread * sqrt(float(i) / 5.0), 1.0 + (1.0 - uGloss) * 2.5).rgb;
+      }
+      color = mix(color, mirror / 6.0, fresnel);
+    }
+    gl_FragColor = vec4(shoulder(color * uBrightness), 1.0);
     #include <colorspace_fragment>
     // Fine grain hides the steps of an 8-bit gradient.
     vec3 grain = fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233)) + vec3(0.0, 1.7, 3.1)) * 43758.5453);
@@ -511,13 +355,91 @@ const STAGE_FRAGMENT = /* glsl */ `
   }`;
 
 /* ------------------------------------------------------------------ */
+/* Reflection                                                         */
+/* ------------------------------------------------------------------ */
+
+const MIRROR_WIDTH = 1024;
+
+/** The room and product seen from below the floor, for polished floors. After three's Reflector example. */
+class FloorMirror {
+  readonly target = new THREE.WebGLRenderTarget(MIRROR_WIDTH, MIRROR_WIDTH / 2, {
+    type: THREE.HalfFloatType,
+    generateMipmaps: true,
+    minFilter: THREE.LinearMipmapLinearFilter,
+  });
+  readonly matrix = new THREE.Matrix4();
+  private readonly camera = new THREE.PerspectiveCamera();
+  private readonly plane = new THREE.Plane();
+  private busy = false;
+
+  render(gl: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.PerspectiveCamera, floor: THREE.Mesh) {
+    const height = floor.getWorldPosition(new THREE.Vector3()).y;
+    const eye = new THREE.Vector3().setFromMatrixPosition(camera.matrixWorld);
+    if (this.busy || eye.y <= height) return;
+    const ahead = new THREE.Vector3(0, 0, -1).transformDirection(camera.matrixWorld).add(eye);
+    const flip = (v: THREE.Vector3) => v.setY(2 * height - v.y);
+    const mirrored = this.camera;
+    mirrored.position.copy(flip(eye));
+    mirrored.up.set(0, 1, 0).transformDirection(camera.matrixWorld).multiply(new THREE.Vector3(1, -1, 1));
+    mirrored.lookAt(flip(ahead));
+    mirrored.updateMatrixWorld();
+    mirrored.projectionMatrix.copy(camera.projectionMatrix);
+    this.matrix
+      .set(0.5, 0, 0, 0.5, 0, 0.5, 0, 0.5, 0, 0, 0.5, 0.5, 0, 0, 0, 1)
+      .multiply(mirrored.projectionMatrix)
+      .multiply(mirrored.matrixWorldInverse);
+
+    // Clip at the floor, so nothing below it shows.
+    this.plane.setFromNormalAndCoplanarPoint(new THREE.Vector3(0, 1, 0), new THREE.Vector3(0, height, 0)).applyMatrix4(mirrored.matrixWorldInverse);
+    const clip = new THREE.Vector4(this.plane.normal.x, this.plane.normal.y, this.plane.normal.z, this.plane.constant);
+    const e = mirrored.projectionMatrix.elements;
+    const q = new THREE.Vector4((Math.sign(clip.x) + e[8]) / e[0], (Math.sign(clip.y) + e[9]) / e[5], -1, (1 + e[10]) / e[14]);
+    clip.multiplyScalar(2 / clip.dot(q));
+    e[2] = clip.x;
+    e[6] = clip.y;
+    e[10] = clip.z + 1;
+    e[14] = clip.w;
+
+    const before = gl.getRenderTarget();
+    this.busy = true;
+    floor.visible = false;
+    gl.setRenderTarget(this.target);
+    gl.clear();
+    gl.render(scene, mirrored);
+    gl.setRenderTarget(before);
+    floor.visible = true;
+    this.busy = false;
+  }
+
+  dispose() {
+    this.target.dispose();
+  }
+}
+
+/* ------------------------------------------------------------------ */
 /* Assembly                                                           */
 /* ------------------------------------------------------------------ */
 
+export interface SetAssets {
+  room: RoomAssets;
+  surfaces: Map<SurfaceId, SurfaceAssets>;
+}
+
+/** Downloads what a set needs; everything is kept for the next set. */
+export async function loadSet(set: StudioSet): Promise<SetAssets> {
+  const ids = new Set<SurfaceId>(['plaster', set.wall.surface, set.floor.surface, set.podium.paint.surface, ...set.pieces.map((p) => p.paint.surface)]);
+  const [room, ...surfaces] = await Promise.all([loadRoom(set.room), ...[...ids].map(loadSurface)]);
+  return { room, surfaces: new Map([...ids].map((id, i) => [id, surfaces[i]])) };
+}
+
+export interface RoomLight {
+  map: THREE.Texture;
+  toSet: THREE.Matrix4;
+}
+
 export interface BuiltSet {
-  /** Wall, floor and props; turns with the camera. */
+  /** Room and props; turns with the camera, and the light with it. */
   group: THREE.Group;
-  stage: THREE.Mesh;
   /** Props, in the order of `set.pieces`. `userData.home` holds the place each was given. */
   pieces: THREE.Mesh[];
   /** Stays under the product. */
@@ -528,118 +450,141 @@ export interface BuiltSet {
   floorY: number;
   /** Space taken by podium and props, for the shadow on the floor. */
   bounds: THREE.Box3;
+  /** Lets shadows know where the room is sunny. */
+  roomLight: RoomLight;
+  light: LightSetup;
+  floorColor: THREE.Color;
+  podiumColor: THREE.Color;
   setBrightness: (value: number) => void;
   /** Shifts a prop from its home, in set units; returns the shift after keeping it clear of the podium and wall. */
   movePiece: (index: number, x: number, z: number) => [number, number];
-  /** Call after turning `group`, so the light pattern on the podium follows. */
+  /** Call after turning `group`, so the light on the podium follows. */
   updateTurn: () => void;
   dispose: () => void;
 }
 
-const surfaceCache = new Map<string, THREE.Texture>();
-function surfaceTexture(id: Parameters<typeof floorCanvas>[0], color: string): THREE.Texture {
-  const key = `${id}:${color}`;
-  let t = surfaceCache.get(key);
-  if (!t) {
-    t = new THREE.CanvasTexture(floorCanvas(id, color));
-    t.colorSpace = THREE.SRGBColorSpace;
-    t.wrapS = t.wrapT = THREE.MirroredRepeatWrapping;
-    t.anisotropy = 8;
-    surfaceCache.set(key, t);
-  }
-  return t;
-}
+/** How far props may go back before they meet the walls. */
+const BACK_LIMIT: Record<StudioSet['room'], number> = { studio: -2.6, window: -3.6, leaves: -3, arches: -3, steps: -1, curtain: -2.9, slats: -3.6, plinths: -0.9 };
 
-const isBackPiece = (piece: Piece) => piece.x !== undefined;
-
-export function buildSet(set: StudioSet, bounds: THREE.Box3): BuiltSet {
+export function buildSet(set: StudioSet, bounds: THREE.Box3, { room, surfaces }: SetAssets): BuiltSet {
   const { radius: unit } = productSize(bounds);
   const size = podiumSize(set.podium.style, bounds);
   const floorY = -size.height;
   const group = new THREE.Group();
   group.position.y = floorY;
+  const trash: { dispose: () => void }[] = [];
 
-  const gobo = {
-    uGobo: { value: goboTexture(set.gobo) },
-    uGoboMix: { value: set.gobo === 'none' ? 0 : 1 },
+  /** Shader inputs for a surface; painted ones keep only the light and dark of the picture. */
+  const paintUniforms = (paint: Paint, color = paint.color) => {
+    const s = surfaces.get(paint.surface)!;
+    const gain = new THREE.Vector3(1, 1, 1);
+    if (paint.color) gain.set(1 / s.mean.r, 1 / s.mean.g, 1 / s.mean.b);
+    if (color) gain.multiply(new THREE.Vector3(...new THREE.Color(color).toArray()));
+    return {
+      uSurface: { value: s.map },
+      uTile: { value: s.tile },
+      uGrain: { value: s.grain ? 1 : 0 },
+      uGain: { value: gain },
+    };
+  };
+  const looks = (paint: Paint) => (paint.color ? new THREE.Color(paint.color) : surfaces.get(paint.surface)!.mean.clone());
+
+  /* Room */
+  const bounceColor = looks(set.floor).lerp(looks(set.wall), 0.5);
+  bounceColor.multiplyScalar(1 / Math.max(bounceColor.r, bounceColor.g, bounceColor.b)).lerp(new THREE.Color(1, 1, 1), 0.55);
+  const uBrightness = { value: 1 };
+  const mirror = SURFACES[set.floor.surface].gloss > 0 ? new FloorMirror() : null;
+  if (mirror) trash.push(mirror);
+  const roomMaterial = (paint: Paint, light: THREE.Texture, gloss: number) => {
+    const m = new THREE.ShaderMaterial({
+      uniforms: {
+        ...paintUniforms(paint),
+        uLight: { value: light },
+        uBounce: { value: bounceColor },
+        uBrightness,
+        uGloss: { value: gloss },
+        uMirror: { value: gloss ? mirror!.target.texture : null },
+        uMirrorMatrix: { value: gloss ? mirror!.matrix : new THREE.Matrix4() },
+      },
+      vertexShader: ROOM_VERTEX,
+      fragmentShader: ROOM_FRAGMENT,
+      side: THREE.DoubleSide,
+    });
+    trash.push(m);
+    return m;
   };
 
-  /* Stage */
-  const backs = set.pieces.filter((p) => isBackPiece(p) && p.shape !== 'curtain').slice(0, MAX_BACKS);
-  const uBack = Array.from({ length: MAX_BACKS }, () => new THREE.Vector4());
-  const uBackSoft = Array.from({ length: MAX_BACKS }, () => new THREE.Vector2(0.1, 0.1));
-  /** Shadow of a backdrop piece on the wall, for its place in set units. */
-  const castOnWall = (p: Piece, x: number, z: number) => {
-    const i = backs.indexOf(p);
-    if (i < 0) return;
-    const h = p.height ?? 2;
-    const gap = WALL_Z + 0.4 + z;
-    // The shadow lands away from the key light and gets softer the further the piece stands from the wall.
-    const dx = x - gap * 0.5;
-    if (p.shape === 'disc') uBack[i].set(dx, h - gap * 0.55, p.size, p.size);
-    else uBack[i].set(dx, h / 2 - 4 - gap * 0.55, p.size, h / 2 + 4);
-    uBackSoft[i].set(p.size * 0.98, 0.18 + gap * 0.36);
-  };
-  backs.forEach((p) => castOnWall(p, p.x ?? 0, p.z ?? -2));
-  const surface = set.surface;
-  const stageMaterial = new THREE.ShaderMaterial({
-    uniforms: {
-      ...gobo,
-      uWall: { value: new THREE.Color(set.wall) },
-      uFloor: { value: new THREE.Color(set.floor) },
-      uBrightness: { value: 1 },
-      uSurface: { value: surface ? surfaceTexture(surface.id, surface.color) : null },
-      uSurfaceMix: { value: surface ? 1 : 0 },
-      uTile: { value: (surface?.tile ?? 1) * unit },
-      uBack: { value: uBack },
-      uBackSoft: { value: uBackSoft },
-    },
-    vertexShader: STAGE_VERTEX,
-    fragmentShader: STAGE_FRAGMENT,
-    side: THREE.DoubleSide,
-    // Always the furthest thing in the picture; without depth the floor's shadow runs on softly over the curve.
-    depthWrite: false,
-  });
-  const stage = new THREE.Mesh(stageGeometry(), stageMaterial);
-  stage.scale.setScalar(unit);
-  stage.position.y = -0.003 * unit;
-  stage.renderOrder = -3;
-  stage.userData.noFloorShadow = true;
-  stage.frustumCulled = false;
-  group.add(stage);
+  // The floor runs on past its light picture; the last pixels carry on to the edge.
+  const [x0, x1, z0, z1] = FLOOR_LIGHT;
+  const floorGeometry = new THREE.PlaneGeometry(80, 46).rotateX(-Math.PI / 2).translate(0, 0, 17);
+  const fp = floorGeometry.attributes.position;
+  floorGeometry.setAttribute(
+    'uv',
+    new THREE.Float32BufferAttribute(Array.from({ length: fp.count }, (_, i) => [(fp.getX(i) - x0) / (x1 - x0), (z1 - fp.getZ(i)) / (z1 - z0)]).flat(), 2),
+  );
+  trash.push(floorGeometry);
+  const floor = new THREE.Mesh(floorGeometry, roomMaterial(set.floor, room.floorLight, mirror ? SURFACES[set.floor.surface].gloss : 0));
+  floor.position.y = -0.003 * unit;
+  if (mirror) {
+    floor.onBeforeRender = (gl, scene, camera) => mirror.render(gl, scene as THREE.Scene, camera as THREE.PerspectiveCamera, floor);
+  }
+  const walls = new THREE.Mesh(room.walls, roomMaterial(set.wall, room.wallLight, 0));
+  for (const mesh of [floor, walls]) {
+    mesh.scale.setScalar(unit);
+    mesh.renderOrder = -3;
+    mesh.userData.noFloorShadow = true;
+    group.add(mesh);
+  }
 
-  /* Props and podium share one soft, matte material. Tone mapping is off here and on the stage: it is meant
-     for bright artwork highlights and would turn dark sets almost black. */
+  /* Props and podium are lit by the app's own lights, dimmed where the room is in shade */
   const uToSet = { value: new THREE.Matrix4() };
-  const material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.82, side: THREE.DoubleSide, toneMapped: false });
-  material.onBeforeCompile = (shader) => {
-    Object.assign(shader.uniforms, gobo, { uToSet });
-    shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nuniform mat4 uToSet;\nvarying vec3 vSetP;')
-      .replace('#include <project_vertex>', '#include <project_vertex>\nvSetP = (uToSet * modelMatrix * vec4(transformed, 1.0)).xyz;');
-    shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', `#include <common>\nvarying vec3 vSetP;\n${GOBO_GLSL}`)
-      .replace('void main() {', 'void main() {\nif (vSetP.y < -0.004) discard; // sunk into the floor')
-      // Bright tops level off gently instead of turning flat white.
-      .replace('#include <tonemapping_fragment>', 'vec3 over = max(gl_FragColor.rgb - 0.72, 0.0);\ngl_FragColor.rgb = min(gl_FragColor.rgb, 0.72) + 0.24 * (1.0 - exp(-over / 0.24));')
-      // The floor and neighbours hold back light near the ground.
-      .replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.rgb *= setLight(vSetP) * mix(0.8, 1.0, smoothstep(0.0, 0.55, vSetP.y));');
+  const solidMaterial = (paint: Paint, shiny: boolean, scale: number) => {
+    const s = surfaces.get(paint.surface)!;
+    const m = new THREE.MeshPhysicalMaterial({
+      vertexColors: true,
+      roughness: shiny ? 0.42 : 0.88 - s.gloss * 0.45,
+      clearcoat: shiny ? 0.7 : s.gloss > 0.5 ? 0.35 : 0,
+      clearcoatRoughness: 0.18,
+      side: THREE.DoubleSide,
+      toneMapped: false,
+    });
+    m.onBeforeCompile = (shader) => {
+      // The paint color sits in the vertices, so a vase and its leaves can share one material.
+      Object.assign(shader.uniforms, paintUniforms(paint, undefined), { uToSet, uFloorLight: { value: room.floorLight }, uBounce: { value: bounceColor }, uLocal: { value: scale } });
+      shader.vertexShader = shader.vertexShader
+        .replace('#include <common>', '#include <common>\nuniform mat4 uToSet;\nuniform float uLocal;\nvarying vec3 vSetP;\nvarying vec3 vOwnP;\nvarying vec3 vOwnN;')
+        .replace('#include <project_vertex>', '#include <project_vertex>\nvSetP = (uToSet * modelMatrix * vec4(transformed, 1.0)).xyz;\nvOwnP = transformed * uLocal;\nvOwnN = normal;');
+      shader.fragmentShader = shader.fragmentShader
+        .replace('#include <common>', `#include <common>\nvarying vec3 vSetP;\nvarying vec3 vOwnP;\nvarying vec3 vOwnN;\nuniform vec3 uBounce;\n${ROOM_LIGHT_GLSL}\n${SURFACE_GLSL}`)
+        .replace('void main() {', 'void main() {\nif (vSetP.y < -0.004) discard; // sunk into the floor')
+        .replace('#include <tonemapping_fragment>', 'gl_FragColor.rgb = shoulder(gl_FragColor.rgb);')
+        .replace(
+          '#include <color_fragment>',
+          `#include <color_fragment>
+          diffuseColor.rgb *= surfaceColor(vOwnP, normalize(vOwnN));
+          vec3 sun = roomLight(vSetP);
+          diffuseColor.rgb *= mix(uBounce * 0.68, sun / max(sun.g, 0.01) * 1.02, smoothstep(0.45, 1.0, sun.g));
+          // The floor holds back light near the ground, and gives some of its own color.
+          diffuseColor.rgb *= mix(uBounce * 0.74, vec3(1.0), smoothstep(0.0, 0.5, vSetP.y));`,
+        );
+    };
+    m.customProgramCacheKey = () => 'studio-set';
+    trash.push(m);
+    return m;
   };
-  material.customProgramCacheKey = () => 'studio-set';
 
   const pieces = set.pieces.map((piece, i) => {
-    const mesh = new THREE.Mesh(pieceGeometry(piece), material);
+    const geometry = pieceGeometry(piece);
+    trash.push(geometry);
+    const mesh = new THREE.Mesh(geometry, solidMaterial(piece.paint, piece.shiny ?? false, 1));
     mesh.scale.setScalar(unit);
-    if (isBackPiece(piece)) mesh.position.set(piece.x! * unit, 0, (piece.z ?? -2) * unit);
-    else {
-      const a = THREE.MathUtils.degToRad(piece.angle ?? 0);
-      const reach = piece.shape === 'cloud' ? 0.95 : piece.shape === 'cube' || piece.shape === 'stairs' ? 1.25 : piece.shape === 'pearls' ? 3 : 1;
-      const corner = size.square ? size.radius * Math.min(1 / Math.max(Math.abs(Math.sin(a)), Math.abs(Math.cos(a))), 1.36) : size.outer;
-      const distance = corner + ((piece.gap ?? 0.2) + piece.size * reach) * unit;
-      mesh.position.set(Math.sin(a) * distance, 0, -Math.cos(a) * distance);
-      mesh.rotation.y = piece.turn ?? -a * 0.35 + ((piece.seed ?? 0) % 7) * 0.08;
-    }
-    mesh.userData = { index: i, home: mesh.position.clone(), reach: piece.size * unit, movable: piece.shape !== 'curtain', large: isBackPiece(piece), noFloorShadow: piece.shape === 'curtain' };
+    const a = THREE.MathUtils.degToRad(piece.angle);
+    const reach = piece.shape === 'cube' || piece.shape === 'stairs' ? 1.25 : piece.shape === 'pearls' ? 3 : 1;
+    const corner = size.square ? size.radius * Math.min(1 / Math.max(Math.abs(Math.sin(a)), Math.abs(Math.cos(a))), 1.36) : size.outer;
+    const distance = corner + (piece.gap + piece.size * reach) * unit;
+    mesh.position.set(Math.sin(a) * distance, 0, Math.max(-Math.cos(a) * distance, (BACK_LIMIT[set.room] + piece.size) * unit));
+    mesh.rotation.y = -a * 0.35 + ((piece.seed ?? 0) % 7) * 0.08;
+    mesh.userData = { index: i, home: mesh.position.clone(), reach: piece.size * unit };
     group.add(mesh);
     return mesh;
   });
@@ -648,56 +593,50 @@ export function buildSet(set: StudioSet, bounds: THREE.Box3): BuiltSet {
     const mesh = pieces[index];
     const home = mesh.userData.home as THREE.Vector3;
     const own = mesh.userData.reach / unit;
-    x += home.x / unit;
-    z += home.z / unit;
-    const back = isBackPiece(set.pieces[index]);
-    x = THREE.MathUtils.clamp(x, -4.5, 4.5);
-    z = THREE.MathUtils.clamp(z, back ? -WALL_Z + 0.1 : own - WALL_Z + 0.6, back ? -size.outer / unit - 0.3 : 4);
-    if (!back) {
-      // Slides around the podium instead of into it.
-      const clear = size.outer / unit + own * 0.95;
-      const d = Math.hypot(x, z);
-      if (d < clear) {
-        const k = clear / Math.max(d, 0.001);
-        x *= k;
-        z *= k;
-      }
+    x = THREE.MathUtils.clamp(x + home.x / unit, -4.5, 4.5);
+    z = THREE.MathUtils.clamp(z + home.z / unit, Math.min(BACK_LIMIT[set.room] + own, home.z / unit), 4);
+    // Slides around the podium instead of into it.
+    const clear = size.outer / unit + own * 0.95;
+    const d = Math.hypot(x, z);
+    if (d < clear) {
+      const k = clear / Math.max(d, 0.001);
+      x *= k;
+      z *= k;
     }
     mesh.position.x = x * unit;
     mesh.position.z = z * unit;
-    castOnWall(set.pieces[index], x, z);
     return [x - home.x / unit, z - home.z / unit] as [number, number];
   };
 
-  const podiumGeo = podiumGeometry(set.podium.style, size, set.podium.color, unit);
-  const podium = podiumGeo && new THREE.Mesh(podiumGeo, material);
+  const podiumGeo = podiumGeometry(set.podium.style, size, set.podium.paint.color ?? '#ffffff', unit);
+  if (podiumGeo) trash.push(podiumGeo);
+  const podium = podiumGeo && new THREE.Mesh(podiumGeo, solidMaterial(set.podium.paint, false, 1 / unit));
   if (podium) podium.position.y = floorY;
 
-  // The curtain hangs clear of the floor's middle; its shadow would only darken the whole set.
-  const reach = pieces.reduce((max, m) => (m.userData.movable ? Math.max(max, Math.hypot(m.position.x, m.position.z) + m.userData.reach) : max), size.outer);
+  const reach = pieces.reduce((max, m) => Math.max(max, Math.hypot(m.position.x, m.position.z) + m.userData.reach), size.outer);
   const box = new THREE.Box3(new THREE.Vector3(-reach, floorY, -reach), new THREE.Vector3(reach, floorY + unit * 0.9, reach));
+
+  const updateTurn = () => {
+    group.updateMatrixWorld();
+    uToSet.value.makeScale(1 / unit, 1 / unit, 1 / unit).multiply(group.matrixWorld.clone().invert());
+  };
+  updateTurn();
 
   return {
     group,
-    stage,
     pieces,
     podium,
     size,
     unit,
     floorY,
     bounds: box,
-    setBrightness: (value) => void (stageMaterial.uniforms.uBrightness.value = value),
+    roomLight: { map: room.floorLight, toSet: uToSet.value },
+    light: set.room === 'studio' ? STUDIO_LIGHT : SUN_LIGHT,
+    floorColor: looks(set.floor),
+    podiumColor: looks(set.podium.paint),
+    setBrightness: (value) => void (uBrightness.value = value),
     movePiece,
-    updateTurn: () => {
-      group.updateMatrixWorld();
-      uToSet.value.makeScale(1 / unit, 1 / unit, 1 / unit).multiply(group.matrixWorld.clone().invert());
-    },
-    dispose: () => {
-      stage.geometry.dispose();
-      stageMaterial.dispose();
-      material.dispose();
-      pieces.forEach((m) => m.geometry.dispose());
-      podiumGeo?.dispose();
-    },
+    updateTurn,
+    dispose: () => trash.forEach((t) => t.dispose()),
   };
 }

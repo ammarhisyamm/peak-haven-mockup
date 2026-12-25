@@ -1,8 +1,8 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
-import { setTint, shadowArea, shadowMaterial, ShadowBaker } from '../components/FloorShadow';
+import { setSurroundings, shadowArea, shadowMaterial, ShadowBaker } from '../components/FloorShadow';
 import { KEY_LIGHT } from './light';
-import { buildSet } from './setBuilder';
+import { buildSet, loadSet, type SetAssets } from './setBuilder';
 import type { StudioSet } from './studioSets';
 
 /**
@@ -78,23 +78,24 @@ function openStudio(): Studio {
   return studio;
 }
 
-function render(set: StudioSet): string {
+function render(set: StudioSet, assets: SetAssets): string {
   const { gl, scene, camera, product, bounds, baker, shadow } = openStudio();
-  const built = buildSet(set, bounds);
+  const built = buildSet(set, bounds, assets);
   scene.add(built.group);
   if (built.podium) scene.add(built.podium);
   built.updateTurn();
   try {
     const floorY = built.floorY;
     const area = shadowArea(built.bounds, floorY);
-    baker.sync(built.podium ? [built.group, built.podium, product] : [built.group, product], area);
+    baker.sync(built.podium ? [built.group, built.podium, product] : [built.group, product], area, built.light, 0);
     baker.quick.count = 0;
     baker.bake(gl, baker.quick, SAMPLES);
     baker.blur(gl, baker.quick);
     shadow.position.set(area.x, floorY + 0.002, area.y);
     shadow.scale.setScalar(area.z * 2);
     shadow.material.uniforms.uScale.value = baker.quick.scale;
-    setTint(shadow.material, set.floor);
+    shadow.material.uniforms.uStrength.value = 0.9;
+    setSurroundings(shadow.material, built.light, built.floorColor, built.roomLight);
     gl.render(scene, camera);
     return gl.domElement.toDataURL('image/jpeg', 0.88);
   } finally {
@@ -111,7 +112,7 @@ const queue: { id: string; set: StudioSet; resolve: (url: string) => void; cance
 let running = false;
 let broken = false;
 
-function work() {
+async function work() {
   const job = queue.shift();
   if (!job) {
     running = false;
@@ -121,12 +122,13 @@ function work() {
     let url = done.get(job.id);
     if (!url && !broken) {
       try {
-        url = render(job.set);
+        url = render(job.set, await loadSet(job.set));
         done.set(job.id, url);
         if (done.size > KEEP) done.delete(done.keys().next().value!);
       } catch (error) {
-        console.warn('Scene previews are unavailable.', error);
-        broken = true;
+        console.warn('This scene has no preview.', error);
+        // Without a renderer every other one would fail too.
+        broken = studio === null;
       }
     }
     if (url) job.resolve(url);

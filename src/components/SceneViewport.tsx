@@ -19,7 +19,7 @@ import PackagingModel, { getModelLayout, usePrintTextures, useSceneTextures } fr
 import FloorShadow, { type FloorShadowHandle } from './FloorShadow';
 import SceneBackdrop from './SceneBackdrop';
 import { KEY_LIGHT } from '../lib/light';
-import { podiumSize } from '../lib/setBuilder';
+import type { BuiltSet } from '../lib/setBuilder';
 import { getBackdrop } from '../lib/backdrops';
 import StudioEnvironment from './StudioEnvironment';
 import { getLayout, placeInstances, type LayoutId } from '../constants/layouts';
@@ -207,8 +207,9 @@ interface SceneContentProps {
   settings: ViewSettings;
   /** Space the model takes, including a raised lid. */
   bounds: THREE.Box3;
-  /** The same with the lid closed. */
-  restBounds: THREE.Box3;
+  /** The 3D scene around the product, if any. */
+  built: BuiltSet | null;
+  lightTurn: MutableRefObject<number>;
   rootRef: RefObject<THREE.Group>;
   onShadow: (handle: FloorShadowHandle) => () => void;
 }
@@ -227,7 +228,8 @@ function SceneContent({
   placement,
   settings,
   bounds,
-  restBounds,
+  built,
+  lightTurn,
   rootRef,
   onShadow,
 }: SceneContentProps) {
@@ -266,8 +268,6 @@ function SceneContent({
       mesh.receiveShadow = solid;
     });
   });
-  const podium = getBackdrop(settings.backdrop)?.set?.podium;
-  const stand = podium && podium.style !== 'none' ? podiumSize(podium.style, restBounds) : null;
 
   return (
     <>
@@ -291,10 +291,13 @@ function SceneContent({
           target={rootRef}
           bounds={bounds}
           strength={settings.shadowOpacity}
-          clipRadius={stand?.radius}
-          clipSquare={stand?.square}
+          clipRadius={built?.podium ? built.size.radius : undefined}
+          clipSquare={built?.size.square}
           shadesItself
-          tint={podium && (stand ? podium.color : getBackdrop(settings.backdrop)?.set?.floor)}
+          tint={built ? (built.podium ? built.podiumColor : built.floorColor) : undefined}
+          light={built?.light}
+          room={built?.roomLight}
+          lightTurn={lightTurn}
           onReady={onShadow}
         />
       )}
@@ -302,16 +305,25 @@ function SceneContent({
   );
 }
 
-/** The softbox beside the camera. Its shadow falls the same way as the one on the floor. */
-function KeyLight({ bounds, intensity, shadows }: { bounds: THREE.Box3; intensity: number; shadows: boolean }) {
-  const ref = useRef<THREE.DirectionalLight>(null);
+const UP = new THREE.Vector3(0, 1, 0);
+
+/**
+ * The lights that shape the product: a key light beside the camera, whose shadow falls the same way as the one on
+ * the floor, a soft fill from the front and a rim from behind. In a 3D scene they turn along with the room.
+ */
+function StudioLights({ bounds, intensity, shadows, lightTurn, floor }: { bounds: THREE.Box3; intensity: number; shadows: boolean; lightTurn: MutableRefObject<number>; floor: THREE.Color | null }) {
+  const gl = useThree((s) => s.gl);
+  const scene = useThree((s) => s.scene);
+  const key = useRef<THREE.DirectionalLight>(null);
+  const others = useRef<THREE.Group>(null);
+  const placed = useRef(NaN);
+  const sphere = useMemo(() => bounds.getBoundingSphere(new THREE.Sphere()), [bounds]);
   useEffect(() => {
-    const light = ref.current;
+    const light = key.current;
     if (!light) return;
-    const { center, radius } = bounds.getBoundingSphere(new THREE.Sphere());
+    const { center, radius } = sphere;
     light.target.position.copy(center);
     light.target.updateMatrixWorld();
-    light.position.copy(center).addScaledVector(KEY_LIGHT, radius * 3);
     const cam = light.shadow.camera;
     cam.left = cam.bottom = -radius * 1.1;
     cam.right = cam.top = radius * 1.1;
@@ -319,9 +331,36 @@ function KeyLight({ bounds, intensity, shadows }: { bounds: THREE.Box3; intensit
     cam.far = radius * 5;
     cam.updateProjectionMatrix();
     light.shadow.normalBias = radius * 0.006;
-  }, [bounds]);
+    placed.current = NaN;
+  }, [sphere]);
+  useFrame(() => {
+    const turn = lightTurn.current;
+    if (!key.current || !others.current || placed.current === turn) return;
+    placed.current = turn;
+    key.current.position.copy(KEY_LIGHT).applyAxisAngle(UP, turn).multiplyScalar(sphere.radius * 3).add(sphere.center);
+    others.current.rotation.y = turn;
+    scene.environmentRotation.y = turn;
+    gl.shadowMap.needsUpdate = true;
+  });
   return (
-    <directionalLight ref={ref} intensity={intensity} castShadow={shadows} shadow-mapSize={[512, 512]} shadow-radius={8} shadow-blurSamples={16} shadow-bias={-0.0006} />
+    <>
+      {/* The floor gives a little of its color back to the underside of the product. */}
+      <hemisphereLight args={['#ffffff', floor ?? '#ffffff', 0.25 * intensity]} />
+      <directionalLight
+        ref={key}
+        intensity={1.45 * intensity}
+        color={floor ? '#fff6ea' : '#ffffff'}
+        castShadow={shadows}
+        shadow-mapSize={[1024, 1024]}
+        shadow-radius={7}
+        shadow-blurSamples={16}
+        shadow-bias={-0.0006}
+      />
+      <group ref={others}>
+        <directionalLight position={[1, 1.5, 6]} intensity={0.44 * intensity} />
+        <directionalLight position={[-4, 2.5, -2]} intensity={0.3 * intensity} />
+      </group>
+    </>
   );
 }
 
@@ -371,6 +410,8 @@ const SceneViewport = forwardRef<SceneViewportHandle, SceneViewportProps>(functi
 ) {
   const stateRef = useRef<RootState | null>(null);
   const rootRef = useRef<THREE.Group>(null);
+  const lightTurn = useRef(0);
+  const [built, setBuilt] = useState<BuiltSet | null>(null);
   const openRef = useRef(open);
   const animationRef = useRef<Animation | null>(null);
   const floorShadows = useRef(new Set<FloorShadowHandle>());
@@ -529,12 +570,7 @@ const SceneViewport = forwardRef<SceneViewportHandle, SceneViewportProps>(functi
       <StateBridge stateRef={stateRef} />
       <ViewOffset offsetPx={viewOffsetPx} />
 
-      {/* Studio lighting rig */}
-      <ambientLight intensity={0.25 * intensity} />
-      <KeyLight bounds={bounds} intensity={0.8 * intensity} shadows={settings.shadows} />
-      {/* Soft fill from the camera side, so the printed front stays bright. */}
-      <directionalLight position={[1, 1.5, 6]} intensity={0.4 * intensity} />
-      <directionalLight position={[-4, 2.5, -2]} intensity={0.4 * intensity} />
+      <StudioLights bounds={bounds} intensity={intensity} shadows={settings.shadows} lightTurn={lightTurn} floor={built?.floorColor ?? null} />
 
       {settings.environment === 'softbox' ? (
         <StudioEnvironment intensity={intensity} />
@@ -557,6 +593,8 @@ const SceneViewport = forwardRef<SceneViewportHandle, SceneViewportProps>(functi
         onMove={onPropMove}
         shadowStrength={settings.shadows ? settings.shadowOpacity : 0}
         onShadow={onShadow}
+        onSet={setBuilt}
+        lightTurn={lightTurn}
       />
 
       <SceneContent
@@ -572,7 +610,8 @@ const SceneViewport = forwardRef<SceneViewportHandle, SceneViewportProps>(functi
         placement={placement}
         settings={settings}
         bounds={bounds}
-        restBounds={restBounds}
+        built={built}
+        lightTurn={lightTurn}
         rootRef={rootRef}
         onShadow={onShadow}
       />
