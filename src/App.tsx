@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react';
 import {
   Box,
   Download,
@@ -124,6 +124,9 @@ export default function App() {
   const [panel, setPanel] = useState<PanelId | null>('product');
   const [dialog, setDialog] = useState<'projects' | 'shortcuts' | null>(null);
   const [panMode, setPanMode] = useState(false);
+  /** Share of the height the mockup takes on a phone, once dragged there; null leaves it to the open panel. */
+  const [stageShare, setStageShare] = useState<number | null>(null);
+  const splitRef = useRef<HTMLDivElement>(null);
   const [isExporting, setIsExporting] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const [printFile, setPrintFile] = useState<File | null>(null);
@@ -380,6 +383,9 @@ export default function App() {
   const panelOpen = panel !== null;
   const canvasOpen = designing && panel === 'design' && label !== null;
   // A wide label sits under the product, a tall one beside it.
+  const defaultShare = canvasOpen ? 0.6 : 0.4;
+  const share = stageShare ?? defaultShare;
+  useEffect(() => setStageShare(null), [canvasOpen]);
   const beside = label !== null && label.width / label.height < 1.25;
 
   let panelContent: ReactNode = null;
@@ -445,7 +451,7 @@ export default function App() {
       break;
     case 'scene':
       panelContent = (
-        <ScenePanel settings={settings} onChange={patchSettings} layoutId={doc.layoutId} onLayout={(layoutId) => update({ layoutId })} />
+        <ScenePanel settings={settings} onChange={patchSettings} layoutId={doc.layoutId} onLayout={(layoutId) => update({ layoutId })} lid={openable ? doc.open : null} onLid={(open) => update({ open }, 'open')} />
       );
       break;
     case 'export':
@@ -501,7 +507,7 @@ export default function App() {
               type="button"
               onClick={() => setPanel('product')}
               title="Change product"
-              className="flex min-w-0 items-center gap-2 rounded-full border border-border bg-card px-3 py-1 text-sm shadow-xs outline-none transition hover:border-input focus-visible:ring-2 focus-visible:ring-ring"
+              className="flex min-w-0 items-center gap-2 h-10 rounded-full border border-border bg-card px-3.5 text-sm md:h-auto md:px-3 md:py-1 shadow-xs outline-none transition hover:border-input focus-visible:ring-2 focus-visible:ring-ring"
             >
               <span className="truncate font-medium">{preset.name}</span>
               <span className="hidden shrink-0 tabular-nums text-muted-foreground md:inline">
@@ -539,8 +545,11 @@ export default function App() {
           </div>
         </header>
 
-        <div className="flex min-h-0 flex-1 flex-col md:flex-row">
-          <div className={`flex min-h-[50vh] min-w-0 flex-1 md:min-h-0 ${beside ? 'flex-row' : 'flex-col'}`}>
+        <div ref={splitRef} className="flex min-h-0 flex-1 flex-col md:flex-row">
+          <div
+            style={{ '--stage': `${share * 100}%` } as CSSProperties}
+            className={`flex min-w-0 md:h-auto md:min-h-0 md:flex-1 ${panelOpen ? 'h-(--stage) shrink-0 md:shrink' : 'min-h-0 flex-1'} ${beside ? 'flex-row' : 'flex-col'}`}
+          >
           {/* Stage */}
           <main
             onDoubleClick={(e) => {
@@ -555,7 +564,8 @@ export default function App() {
             {settings.transparentBg && (
               <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(var(--stage-dot)_1px,transparent_1px)] bg-size-[24px_24px] opacity-[0.12]" />
             )}
-            <div className="absolute inset-0">
+            {/* On phones the view buttons sit in a row of their own, so they never cover the product. */}
+            <div className={`absolute inset-0 md:bottom-0 ${canvasOpen ? '' : 'bottom-12'}`}>
               <SceneViewport
                 ref={viewportRef}
                 preset={preset}
@@ -601,8 +611,8 @@ export default function App() {
             </div>
 
             {/* Views + lid, bottom */}
-            <div className={`absolute inset-x-0 bottom-4 z-10 justify-center px-3 ${canvasOpen ? 'hidden md:flex' : 'flex'}`}>
-              <div className="flex max-w-full items-center gap-1 overflow-x-auto rounded-xl border border-border bg-card/90 p-1 shadow-xs backdrop-blur-sm">
+            <div className={`absolute inset-x-0 bottom-0 z-10 justify-center bg-background md:bottom-4 md:bg-transparent md:px-3 ${canvasOpen ? 'hidden md:flex' : 'flex'}`}>
+              <div className="flex h-12 w-full items-center justify-evenly gap-1 overflow-x-auto border-t border-border px-2 md:h-auto md:w-auto md:max-w-full md:justify-start md:rounded-xl md:border md:bg-card/90 md:p-1 md:shadow-xs md:backdrop-blur-sm">
                 {VIEWS.map((v) => (
                   <Button
                     key={v.id}
@@ -618,7 +628,7 @@ export default function App() {
                 {openable && (
                   <>
                     <Separator orientation="vertical" className="mx-1 h-6" />
-                    <div className="flex shrink-0 items-center gap-2 pr-2">
+                    <div className="flex shrink-0 items-center gap-2 md:pr-2">
                       <Button
                         variant="ghost"
                         size="sm"
@@ -635,7 +645,7 @@ export default function App() {
                         step={0.01}
                         value={[doc.open]}
                         onValueChange={([open]) => update({ open }, 'open')}
-                        className="w-12 shrink-0 sm:w-28"
+                        className="hidden w-28 shrink-0 md:flex"
                         aria-label="Open the box"
                       />
                     </div>
@@ -662,9 +672,10 @@ export default function App() {
 
           {/* Inspector, right */}
           {panelOpen ? (
-            <aside className="z-10 flex max-h-[50vh] min-h-0 flex-col border-t border-border bg-background md:max-h-none md:w-[380px] md:border-l md:border-t-0">
+            <aside className="z-10 flex min-h-0 flex-1 flex-col rounded-t-2xl border-t border-border bg-background md:w-[380px] md:flex-none md:rounded-none md:border-l md:border-t-0">
+              <SplitHandle area={splitRef} share={share} rest={defaultShare} onChange={setStageShare} />
               <PanelTabs panel={panel} onSelect={setPanel} />
-              <div className="min-h-0 flex-1 overflow-y-auto px-5 pb-6" key={panel}>{panelContent}</div>
+              <div data-panel className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pb-6 md:px-5" key={panel}>{panelContent}</div>
             </aside>
           ) : (
             <aside className="z-10 border-t border-border bg-background md:w-16 md:border-l md:border-t-0">
@@ -732,6 +743,59 @@ export default function App() {
   );
 }
 
+/**
+ * Phones only: the grip between the mockup and the panel. Drag it to share out the screen, or tap it to
+ * switch between a large mockup and the usual split.
+ */
+function SplitHandle({
+  area,
+  share,
+  rest,
+  onChange,
+}: {
+  area: RefObject<HTMLDivElement>;
+  share: number;
+  /** Where the split sits by itself. */
+  rest: number;
+  onChange: (share: number | null) => void;
+}) {
+  const drag = useRef<{ y: number; share: number; moved: boolean } | null>(null);
+  const move = (next: number) => onChange(Math.min(0.72, Math.max(0.24, next)));
+  const toggle = () => onChange(Math.abs(share - rest) < 0.02 ? 0.72 : null);
+  return (
+    <button
+      type="button"
+      aria-label="Resize the panel"
+      className="flex h-7 w-full shrink-0 cursor-row-resize touch-none items-center justify-center outline-none focus-visible:ring-2 focus-visible:ring-ring md:hidden"
+      onPointerDown={(e) => {
+        e.currentTarget.setPointerCapture(e.pointerId);
+        drag.current = { y: e.clientY, share, moved: false };
+      }}
+      onPointerMove={(e) => {
+        const from = drag.current;
+        const height = area.current?.clientHeight;
+        if (!from || !height) return;
+        const by = e.clientY - from.y;
+        if (Math.abs(by) > 5) from.moved = true;
+        if (from.moved) move(from.share + by / height);
+      }}
+      onPointerCancel={() => (drag.current = null)}
+      onClick={() => {
+        const dragged = drag.current?.moved;
+        drag.current = null;
+        if (!dragged) toggle();
+      }}
+      onKeyDown={(e) => {
+        if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
+        e.preventDefault();
+        move(share + (e.key === 'ArrowDown' ? 0.05 : -0.05));
+      }}
+    >
+      <span className="h-1.5 w-11 rounded-full bg-input" />
+    </button>
+  );
+}
+
 function PanelTabs({
   panel,
   onSelect,
@@ -747,7 +811,7 @@ function PanelTabs({
       onValueChange={(v) => onSelect(v as PanelId)}
       activationMode="manual"
       orientation={compact ? 'vertical' : 'horizontal'}
-      className={compact ? 'p-2' : 'shrink-0 border-b border-border p-2'}
+      className={compact ? 'p-2' : 'order-last shrink-0 border-t border-border px-2 pt-1 pb-[max(0.25rem,env(safe-area-inset-bottom))] md:order-none md:border-t-0 md:border-b md:p-2'}
     >
       <TabsList
         aria-label="Panels"
@@ -760,7 +824,7 @@ function PanelTabs({
               key={item.id}
               value={item.id}
               title={item.label}
-              className={`h-auto flex-1 flex-col gap-1 rounded-lg px-1 py-2.5 text-xs text-muted-foreground hover:bg-muted data-active:border-transparent! data-active:bg-primary! data-active:text-primary-foreground! data-active:shadow-none ${
+              className={`h-auto flex-1 flex-col gap-0.5 rounded-lg px-1 py-1.5 text-xs md:gap-1 md:py-2.5 text-muted-foreground hover:bg-muted data-active:border-transparent! data-active:bg-primary! data-active:text-primary-foreground! data-active:shadow-none ${
                 compact ? 'md:w-full md:flex-none' : ''
               }`}
             >

@@ -1,5 +1,5 @@
-import { useMemo, useState } from 'react';
-import { ArrowLeft, Search, X } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { ArrowLeft, Ruler, Search, X } from 'lucide-react';
 import {
   LIBRARY_GROUPS,
   PRESETS,
@@ -61,6 +61,19 @@ export default function ProductPanel({
     setGroupState(next);
   };
 
+  const listTop = useRef<HTMLDivElement>(null);
+  const chips = useRef<HTMLDivElement>(null);
+  // On phones another category starts at its first product, with its own button in view.
+  useEffect(() => {
+    const row = chips.current;
+    const panel = row?.closest<HTMLElement>('[data-panel]');
+    if (!row?.offsetParent || !panel || !listTop.current) return;
+    const top = listTop.current.getBoundingClientRect().top - panel.getBoundingClientRect().top;
+    if (top < 0) panel.scrollTop += top;
+    const chip = row.querySelector<HTMLElement>('[aria-pressed=true]');
+    if (chip) row.scrollTo({ left: chip.offsetLeft - (row.clientWidth - chip.clientWidth) / 2, behavior: 'smooth' });
+  }, [group]);
+
   const results = useMemo(() => {
     const words = query.toLowerCase().split(/\s+/).filter(Boolean);
     if (!words.length) return null;
@@ -98,9 +111,9 @@ export default function ProductPanel({
   );
 
   return (
-    <div className="pt-4">
+    <div className="pt-1 md:pt-4">
       {/* The product on the stage */}
-      <div className="rounded-xl border border-border bg-card p-3 shadow-xs">
+      <div className={`rounded-xl border border-border bg-card p-3 shadow-xs md:block ${sizeOpen ? 'mb-1' : 'hidden'}`}>
         <div className="flex items-center gap-3">
           <div className="size-14 shrink-0 rounded-lg bg-muted p-1.5">
             <ModelThumb preset={basePreset} />
@@ -123,8 +136,8 @@ export default function ProductPanel({
         )}
       </div>
 
-      <div className="sticky top-0 z-10 -mx-5 bg-background px-5 pb-2 pt-3">
-        <div className="relative">
+      <div className="flex gap-2 pb-2 pt-1 md:sticky md:block md:pt-3 md:top-0 md:z-10 md:-mx-5 md:bg-background md:px-5">
+        <div className="relative min-w-0 flex-1">
           <Search className="pointer-events-none absolute left-3.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
           <Input
             value={query}
@@ -145,7 +158,39 @@ export default function ProductPanel({
             </Button>
           )}
         </div>
+        {/* The product's own card, with this button, only fits on larger screens. */}
+        {!sizeOpen && (
+          <Button variant="outline" onClick={() => setSizeOpen(true)} aria-label="Edit size" className="h-11 rounded-xl bg-card md:hidden">
+            <Ruler data-icon="inline-start" />
+            Size
+          </Button>
+        )}
       </div>
+
+      {/* Phones jump between categories here, instead of scrolling past all of them. */}
+      <div ref={listTop} />
+      {!results && (
+        <div
+          ref={chips}
+          role="group"
+          aria-label="Categories"
+          className="sticky top-0 z-10 -mx-4 mb-2 flex gap-2 overflow-x-auto border-b border-border bg-background px-4 py-2 [scrollbar-width:none] md:hidden [&::-webkit-scrollbar]:hidden"
+        >
+          {[null, ...LIBRARY_GROUPS].map((g) => (
+            <button
+              key={g ?? 'all'}
+              type="button"
+              aria-pressed={group === g}
+              onClick={() => setGroup(g)}
+              className={`h-10 shrink-0 rounded-full border px-4 text-sm font-medium outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+                group === g ? 'border-primary bg-primary text-primary-foreground' : 'border-border bg-card text-foreground/80'
+              }`}
+            >
+              {g ?? 'All'}
+            </button>
+          ))}
+        </div>
+      )}
 
       {results ? (
         results.length ? (
@@ -162,7 +207,7 @@ export default function ProductPanel({
         )
       ) : group ? (
         <>
-          <Button variant="ghost" size="sm" onClick={() => setGroup(null)} className="-ml-2 mb-1 text-muted-foreground">
+          <Button variant="ghost" size="sm" onClick={() => setGroup(null)} className="-ml-2 mb-1 hidden text-muted-foreground md:inline-flex">
             <ArrowLeft data-icon="inline-start" />
             All categories
           </Button>

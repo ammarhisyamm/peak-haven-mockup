@@ -145,8 +145,28 @@ body,
   height: 100%;
 }
 
+#root {
+  height: 100dvh;
+}
+
 body {
   @apply bg-background text-foreground antialiased;
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+
+button,
+[role='tab'] {
+  touch-action: manipulation;
+}
+
+/* iPhones zoom the whole page into any field with smaller text than this. */
+@media (pointer: coarse) {
+  input,
+  textarea,
+  select {
+    font-size: 16px !important;
+  }
 }
 
 h1,

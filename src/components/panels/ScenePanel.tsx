@@ -2,7 +2,7 @@ import { LAYOUTS, getLayout, type LayoutId } from '../../constants/layouts';
 import { getBackdrop } from '../../lib/backdrops';
 import { ENVIRONMENTS, type ViewSettings } from '../../state/settings';
 import { LayoutThumb } from '../ui/Thumbnails';
-import { RangeField, Section, Toggle } from '../ui/controls';
+import { RangeField, Section, SliderRow, Toggle } from '../ui/controls';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui/select';
 import BackgroundPicker from './BackgroundPicker';
 
@@ -12,11 +12,16 @@ export default function ScenePanel({
   onChange,
   layoutId,
   onLayout,
+  lid,
+  onLid,
 }: {
   settings: ViewSettings;
   onChange: (patch: Partial<ViewSettings>) => void;
   layoutId: LayoutId;
   onLayout: (id: LayoutId) => void;
+  /** How far the lid is open, 0 to 1; null for products without one. */
+  lid: number | null;
+  onLid: (open: number) => void;
 }) {
   const background =
     getBackdrop(settings.backdrop)?.label ?? (settings.transparentBg ? 'Transparent' : settings.bgColor.toUpperCase());
@@ -51,6 +56,12 @@ export default function ScenePanel({
             );
           })}
         </div>
+        {/* Larger screens have this slider under the mockup. */}
+        {lid !== null && (
+          <div className="mt-5 md:hidden">
+            <SliderRow label="Lid open" unit="%" min={0} max={100} value={Math.round(lid * 100)} onChange={(v) => onLid(v / 100)} />
+          </div>
+        )}
       </Section>
 
       <Section title="Light & shadow" summary={light}>

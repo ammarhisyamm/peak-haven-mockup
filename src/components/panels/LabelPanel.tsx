@@ -512,7 +512,7 @@ function Products({ design, onChange }: EditorProps) {
                   onClick={() => show(p)}
                   className={`flex cursor-pointer items-center gap-1.5 rounded-xl border bg-card p-1.5 shadow-xs ${active ? 'border-ring ring-1 ring-ring' : 'border-border'}`}
                 >
-                  <button type="button" aria-pressed={active} aria-label={`Show ${productName(design, p)}`} className="w-6 shrink-0 text-center text-[13px] tabular-nums text-muted-foreground">
+                  <button type="button" aria-pressed={active} aria-label={`Show ${productName(design, p)}`} className="h-10 w-7 shrink-0 text-center text-[13px] tabular-nums text-muted-foreground">
                     {p + 1}
                   </button>
                   <div className="grid min-w-0 flex-1 gap-1.5" style={{ gridTemplateColumns: own.length > 1 ? '1.5fr 1fr' : '1fr' }}>
@@ -529,7 +529,7 @@ function Products({ design, onChange }: EditorProps) {
                   </div>
                   <Button
                     variant="ghost"
-                    size="icon-xs"
+                    size="icon-sm"
                     aria-label={`Remove ${productName(design, p)}`}
                     disabled={design.products.length === 1}
                     onClick={(e) => {
