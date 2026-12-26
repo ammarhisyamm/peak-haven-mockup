@@ -16,6 +16,7 @@ import { Input } from '../ui/input';
 
 /** Three clearly different products to introduce each category; "See all" shows the rest. */
 const FEATURED: Record<LibraryGroup, string[]> = {
+  'Studio photos': ['PH1', 'PH2', 'PH3'],
   Boxes: ['B034', 'M01', 'GB01'],
   'Bottles & jars': ['D010', 'BS01', 'J050'],
   Vials: ['V10', 'VH7', 'VG5'],
@@ -97,7 +98,7 @@ export default function ProductPanel({
             className="group rounded-lg text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
             <span
-              className={`block aspect-square rounded-lg border bg-card p-2.5 transition ${
+              className={`block aspect-square rounded-lg border bg-card transition ${p.photo ? 'overflow-hidden' : 'p-2.5'} ${
                 active ? 'border-ring ring-2 ring-ring/25' : 'border-border group-hover:border-input group-hover:shadow-sm'
               }`}
             >
@@ -115,7 +116,7 @@ export default function ProductPanel({
       {/* The product on the stage */}
       <div className={`rounded-xl border border-border bg-card p-3 shadow-xs md:block ${sizeOpen ? 'mb-1' : 'hidden'}`}>
         <div className="flex items-center gap-3">
-          <div className="size-14 shrink-0 rounded-lg bg-muted p-1.5">
+          <div className={`size-14 shrink-0 overflow-hidden rounded-lg bg-muted ${preset.photo ? '' : 'p-1.5'}`}>
             <ModelThumb preset={basePreset} />
           </div>
           <div className="min-w-0 flex-1">
@@ -125,11 +126,11 @@ export default function ProductPanel({
               {isCustom && ' · custom'}
             </p>
           </div>
-          <Button variant="outline" size="sm" aria-expanded={sizeOpen} onClick={() => setSizeOpen((v) => !v)}>
+          {!preset.photo && <Button variant="outline" size="sm" aria-expanded={sizeOpen} onClick={() => setSizeOpen((v) => !v)}>
             {sizeOpen ? 'Close' : 'Edit size'}
-          </Button>
+          </Button>}
         </div>
-        {sizeOpen && (
+        {sizeOpen && !preset.photo && (
           <div className="mt-3 border-t border-border pt-3">
             <SizeEditor preset={preset} basePreset={basePreset} unit={unit} onUnitChange={onUnitChange} onApply={onSize} />
           </div>
@@ -159,7 +160,7 @@ export default function ProductPanel({
           )}
         </div>
         {/* The product's own card, with this button, only fits on larger screens. */}
-        {!sizeOpen && (
+        {!sizeOpen && !preset.photo && (
           <Button variant="outline" onClick={() => setSizeOpen(true)} aria-label="Edit size" className="h-11 rounded-xl bg-card md:hidden">
             <Ruler data-icon="inline-start" />
             Size

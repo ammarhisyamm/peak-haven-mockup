@@ -2,12 +2,14 @@
  * Packaging preset catalogue. All dimensions are in millimeters.
  */
 
+import type { PhotoId } from '../lib/photo';
 import { LATHE_SPECS, isOpenable, objectBoundsMm, type ObjectKind } from '../lib/objectSpecs';
 
 export type PackagingCategory = 'box' | 'bottle' | 'set' | 'label' | 'object';
 
 /** Library groups and their sub-types, in the order the model library lists them. */
 export const LIBRARY_GROUPS = [
+  'Studio photos',
   'Boxes',
   'Bottles & jars',
   'Vials',
@@ -40,6 +42,8 @@ interface PresetBase {
   group: LibraryGroup;
   /** Sub-type, found by the library search, e.g. "Mailer Box". */
   type: string;
+  /** A photo instead of a 3D model (lib/photo.ts). Its size is fixed. */
+  photo?: PhotoId;
   /** Base color applied when this model is picked (e.g. a black T-shirt). */
   defaultColor?: string;
 }
@@ -349,7 +353,39 @@ const OBJECT_PRESETS: ObjectPreset[] = [
 /** Scene scale: 1 Three.js world unit = 50 mm. */
 export const MM_PER_UNIT = 50;
 
+/** Studio photos of the 10 ml vial. */
+const photo = (id: string, shot: PhotoId, name: string, description: string, count?: number): BottlePreset => ({
+  id,
+  name,
+  description,
+  group: 'Studio photos',
+  type: 'Photo Vial',
+  category: 'bottle',
+  kind: 'vial',
+  dimensions: { diameter: 24, height: 58 },
+  photo: shot,
+  defaultColor: '#ffffff',
+  ...(count && { count }),
+});
+
 export const PRESETS: PackagingPreset[] = [
+  photo('PH1', 'solo', 'Vial, metal cap', 'Photo of a glass vial on a glossy table'),
+  photo('PH2', 'ledge', 'Vial on a ledge', 'Photo of a vial with a flip cap at the edge of a table'),
+  photo('PH3', 'duo', 'Two vials', 'Photo of two vials, each with its own label', 2),
+  {
+    id: 'PH4',
+    name: 'Carton and vial',
+    description: 'Photo of a vial next to its carton',
+    group: 'Studio photos',
+    type: 'Photo Vial Set',
+    category: 'set',
+    kind: 'vial-set',
+    dimensions: { box: { width: 32, height: 80, depth: 32 }, vial: { diameter: 24, height: 58 } },
+    photo: 'carton',
+    defaultColor: '#ffffff',
+  },
+  photo('PH5', 'trio', 'Three vials', 'Photo of three vials, each with its own label', 3),
+
   // Boxes (folded tuck-end & mailer)
   {
     id: 'B034',
@@ -606,7 +642,7 @@ export type SizeOverride = BoxDimensions | CylinderDimensions;
 
 /** The preset with its dimensions replaced by a custom size, when one is set. */
 export function resolvePreset(preset: PackagingPreset, size: SizeOverride | null): PackagingPreset {
-  if (!size) return preset;
+  if (!size || preset.photo) return preset;
   if (preset.category === 'bottle' && 'diameter' in size) return { ...preset, dimensions: size };
   if (isFittedBox(preset) && 'diameter' in size) return { ...preset, dimensions: { box: VIAL_BOXES[preset.kind](size, preset.count ?? 5), vial: size } };
   if (preset.kind === 'vial-set' && 'width' in size) return { ...preset, dimensions: { ...preset.dimensions, box: size } };
@@ -657,6 +693,7 @@ export function formatDimensions(preset: PackagingPreset, unit: Unit = 'mm'): st
 
 /** Whether the model has a lid that can be opened (boxes and the box of a set). */
 export function canOpen(preset: PackagingPreset): boolean {
+  if (preset.photo) return false;
   return preset.category === 'box' || preset.category === 'set' || (preset.category === 'object' && isOpenable(preset.kind));
 }
 

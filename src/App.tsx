@@ -23,8 +23,10 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import SceneViewport, { type SceneViewportHandle, type ViewName, type VideoMode } from './components/SceneViewport';
+import PhotoViewport from './components/PhotoViewport';
 import ProductPanel from './components/panels/ProductPanel';
 import DesignPanel from './components/panels/DesignPanel';
+import PhotoPanel from './components/panels/PhotoPanel';
 import ScenePanel from './components/panels/ScenePanel';
 import ExportPanel, { exportSizeLabel } from './components/panels/ExportPanel';
 import LabelCanvas from './components/LabelCanvas';
@@ -49,6 +51,7 @@ import { useEditor, type EditorDoc } from './state/editor';
 import { DEFAULT_PRINT, DEFAULT_SETTINGS, type PrintSetup, type ViewSettings } from './state/settings';
 import { canvasBlob, isPdf, openSource } from './lib/print/client';
 import { NEUTRAL_COLOR } from './lib/colorAdjust';
+import { PHOTO_SHOTS } from './lib/photo';
 import { DEFAULT_PLACEMENT } from './lib/artPlacement';
 import { Button } from './components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from './components/ui/dialog';
@@ -141,6 +144,8 @@ export default function App() {
   const basePreset = useMemo(() => getPreset(doc.presetId), [doc.presetId]);
   const preset = useMemo(() => resolvePreset(basePreset, doc.size), [basePreset, doc.size]);
   const openable = canOpen(preset);
+  const { photo } = preset;
+  const photoColors = photo ? (doc.photo ?? PHOTO_SHOTS[photo].colors) : null;
   const patchSettings = useCallback(
     (patch: Partial<ViewSettings>) =>
       setSettings((s) => ({
@@ -410,7 +415,7 @@ export default function App() {
             const vials = [presetRef.current, getPreset(presetId)].every((p) => p.category === 'bottle' || p.category === 'set');
             const moved = vials && from !== to && artwork[from] && !artwork[to] ? { artwork: { ...artwork, [to]: artwork[from], [from]: null } } : {};
             // A kit is about the vials inside.
-            update({ presetId, size: null, ...moved, open: isFittedBox(getPreset(presetId)) ? 1 : 0, ...(color ? { baseColor: color } : {}) });
+            update({ presetId, size: null, photo: null, ...(getPreset(presetId).photo ? { finish: 'matte' as const } : {}), ...moved, open: isFittedBox(getPreset(presetId)) ? 1 : 0, ...(color ? { baseColor: color } : {}) });
           }}
           onSize={(size) => update({ size })}
         />
@@ -453,7 +458,9 @@ export default function App() {
       );
       break;
     case 'scene':
-      panelContent = (
+      panelContent = photoColors ? (
+        <PhotoPanel colors={photoColors} onColors={(patch) => update({ photo: { ...photoColors, ...patch } }, 'photo')} settings={settings} onChange={patchSettings} />
+      ) : (
         <ScenePanel settings={settings} onChange={patchSettings} layoutId={doc.layoutId} onLayout={(layoutId) => update({ layoutId })} lid={openable ? doc.open : null} onLid={(open) => update({ open }, 'open')} />
       );
       break;
@@ -465,6 +472,7 @@ export default function App() {
           onExport={exportImage}
           isExporting={isExporting}
           canOpen={openable}
+          photo={!!photo}
           videoBackground={videoBackground}
           onRecord={recordVideo}
         />
@@ -569,6 +577,23 @@ export default function App() {
             )}
             {/* On phones the view buttons sit in a row of their own, so they never cover the product. */}
             <div className={`absolute inset-0 md:bottom-0 ${canvasOpen ? '' : 'bottom-12'}`}>
+              {photo && photoColors ? (
+              <PhotoViewport
+                ref={viewportRef}
+                photo={photo}
+                preset={preset}
+                artwork={artwork}
+                finish="matte"
+                baseColor={doc.baseColor}
+                labelShift={doc.labelShift ?? 0}
+                onLabelShift={(labelShift) => update({ labelShift }, 'labelShift')}
+                color={doc.color ?? NEUTRAL_COLOR}
+                placement={doc.placement ?? DEFAULT_PLACEMENT}
+                colors={photoColors}
+                light={settings.lightIntensity}
+                panMode={panMode}
+              />
+              ) : (
               <SceneViewport
                 ref={viewportRef}
                 preset={preset}
@@ -585,6 +610,7 @@ export default function App() {
                 panMode={panMode}
                 viewOffsetPx={0}
               />
+              )}
             </div>
 
             {/* Canvas tools, left edge */}
@@ -596,27 +622,29 @@ export default function App() {
                 value={panMode ? 'pan' : 'rotate'}
                 onValueChange={(v) => v && setPanMode(v === 'pan')}
               >
-                <ToolToggle value="rotate" label="Rotate" icon={Rotate3d} />
+                <ToolToggle value="rotate" label={photo ? 'Turn the label' : 'Rotate'} icon={Rotate3d} />
                 <ToolToggle value="pan" label="Pan" icon={Hand} />
               </ToggleGroup>
               <Separator className="my-0.5 w-6" />
               <ToolButton label="Zoom in" onClick={() => viewportRef.current?.zoom(1 / 1.2)} icon={Plus} side="right" />
               <ToolButton label="Zoom out" onClick={() => viewportRef.current?.zoom(1.2)} icon={Minus} side="right" />
               <ToolButton label="Fit to view" onClick={() => viewportRef.current?.resetView()} icon={Focus} side="right" />
-              <Separator className="my-0.5 w-6" />
-              <ToolButton
+              {!photo && <Separator className="my-0.5 w-6" />}
+              {!photo && <ToolButton
                 label={settings.autoRotate ? 'Stop spinning' : 'Spin slowly'}
                 onClick={() => patchSettings({ autoRotate: !settings.autoRotate })}
                 icon={RefreshCw}
                 pressed={settings.autoRotate}
                 side="right"
-              />
+              />}
             </div>
 
             {/* Views + lid, bottom */}
-            <div className={`absolute inset-x-0 bottom-0 z-10 justify-center bg-background md:bottom-4 md:bg-transparent md:px-3 ${canvasOpen ? 'hidden md:flex' : 'flex'}`}>
+            <div className={`absolute inset-x-0 bottom-0 z-10 justify-center bg-background md:bottom-4 md:bg-transparent md:px-3 ${!canvasOpen ? 'flex' : photo ? 'hidden' : 'hidden md:flex'}`}>
               <div className="flex h-12 w-full items-center justify-evenly gap-1 overflow-x-auto border-t border-border px-2 md:h-auto md:w-auto md:max-w-full md:justify-start md:rounded-xl md:border md:bg-card/90 md:p-1 md:shadow-xs md:backdrop-blur-sm">
-                {VIEWS.map((v) => (
+                {photo ? (
+                  <span className="px-3 text-sm text-muted-foreground md:py-1.5">Drag to turn the label, scroll or pinch to zoom</span>
+                ) : VIEWS.map((v) => (
                   <Button
                     key={v.id}
                     variant="ghost"

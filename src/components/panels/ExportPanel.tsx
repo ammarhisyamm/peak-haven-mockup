@@ -20,6 +20,7 @@ export default function ExportPanel({
   onExport,
   isExporting,
   canOpen,
+  photo,
   videoBackground,
   onRecord,
 }: {
@@ -28,6 +29,8 @@ export default function ExportPanel({
   onExport: () => void;
   isExporting: boolean;
   canOpen: boolean;
+  /** A studio photo: always with its background, and no video. */
+  photo: boolean;
   videoBackground: string;
   onRecord: (mode: VideoMode, seconds: number) => Promise<VideoResult>;
 }) {
@@ -50,7 +53,7 @@ export default function ExportPanel({
           options={SIZES.map((s) => ({ value: String(s.value), label: s.label }))}
           onChange={(v) => onChange({ exportEdge: Number(v) })}
         />
-        {settings.transparentBg && (
+        {settings.transparentBg && !photo && (
           <p className="mt-2 text-xs text-muted-foreground">
             {settings.exportFormat === 'png'
               ? 'The background stays transparent.'
@@ -68,9 +71,11 @@ export default function ExportPanel({
         </Button>
       </Section>
 
+      {!photo && (
       <Section title="Video">
         <VideoRecorder canOpen={canOpen} background={videoBackground} onRecord={onRecord} />
       </Section>
+      )}
     </div>
   );
 }

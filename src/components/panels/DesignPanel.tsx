@@ -236,9 +236,9 @@ export default function DesignPanel({
         </Section>
       )}
 
-      <Section title="Material" summary={FINISHES[finish].label}>
+      <Section title="Material" summary={preset.photo ? 'Paper' : FINISHES[finish].label}>
         <div className="space-y-2.5">
-          <Field label="Finish">
+          {!preset.photo && <Field label="Finish">
             <Select value={finish} onValueChange={(v) => onFinish(v as FinishId)}>
               <SelectTrigger
                 aria-label="Finish"
@@ -254,7 +254,7 @@ export default function DesignPanel({
                 ))}
               </SelectContent>
             </Select>
-          </Field>
+          </Field>}
 
           <Field
             label="Base color"
