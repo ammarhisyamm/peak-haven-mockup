@@ -63,26 +63,29 @@ export async function drawLabel(design: LabelDesign, edge: number, product = des
   return canvas;
 }
 
+const NONE: string[] = [];
+
 /**
- * The label as a picture for the mockup. It follows every change with a small version, and
- * sharpens when the design rests.
+ * The label as pictures for the mockup, one for each of `products`. They follow every change with a
+ * small version, and sharpen when the design rests. Empty until the first ones are ready.
  */
-export function useLabelPicture(design: LabelDesign | null): string | null {
+export function useLabelPictures(design: LabelDesign | null, products: number[]): string[] {
   const fonts = useLabelFonts(design);
-  const [url, setUrl] = useState<string | null>(null);
-  const latest = useRef<LabelDesign | null>(design);
-  latest.current = design;
+  const [urls, setUrls] = useState<string[]>(NONE);
+  const latest = useRef({ design, products });
+  latest.current = { design, products };
   const busy = useRef(false);
   const again = useRef(false);
-  const shown = useRef<string | null>(null);
+  const shown = useRef<string[]>(NONE);
+  const which = products.join();
 
   useEffect(() => {
     if (!design) {
-      setUrl(null);
+      setUrls(NONE);
       return;
     }
     let live = true;
-    const show = async (edge: number) => {
+    const show = async (sharp: boolean) => {
       if (busy.current) {
         again.current = true;
         return;
@@ -92,34 +95,37 @@ export function useLabelPicture(design: LabelDesign | null): string | null {
         do {
           again.current = false;
           const now = latest.current;
-          if (!now) break;
-          const next = URL.createObjectURL(await canvasBlob(await drawLabel(now, edge)));
+          if (!now.design) break;
+          // Several small labels in one picture need less detail each.
+          const edge = !sharp ? DRAFT_EDGE : now.products.length > 1 ? SHARP_EDGE / 2 : SHARP_EDGE;
+          const next: string[] = [];
+          for (const product of now.products) next.push(URL.createObjectURL(await canvasBlob(await drawLabel(now.design, edge, product))));
           const old = shown.current;
           shown.current = next;
-          setUrl(next);
-          // The mockup may still be reading the previous one.
-          if (old) setTimeout(() => URL.revokeObjectURL(old), 4000);
+          setUrls(next);
+          // The mockup may still be reading the previous ones.
+          setTimeout(() => old.forEach((url) => URL.revokeObjectURL(url)), 4000);
         } while (again.current);
       } catch {
-        // Keeps the last good picture; the next change tries again.
+        // Keeps the last good pictures; the next change tries again.
       } finally {
         busy.current = false;
       }
     };
-    void show(DRAFT_EDGE);
+    void show(false);
     const sharpen = () => {
       if (!live) return;
       if (busy.current) timer = window.setTimeout(sharpen, 60);
-      else void show(SHARP_EDGE);
+      else void show(true);
     };
     let timer = window.setTimeout(sharpen, REST_MS);
     return () => {
       live = false;
       clearTimeout(timer);
     };
-  }, [design, fonts.version]);
+  }, [design, which, fonts.version]);
 
-  return design ? url : null;
+  return design ? urls : NONE;
 }
 
 /** Reads a picture, or the first page of a PDF, for use inside a design. */

@@ -1,7 +1,7 @@
 import { useMemo } from 'react';
 import * as THREE from 'three';
 import { placeInstances, type LayoutDef } from '../../constants/layouts';
-import { presetBoundsMm, type ObjectPreset, type PackagingPreset } from '../../constants/presets';
+import { ROW_STEP, kitLayout, presetBoundsMm, type ObjectPreset, type PackagingPreset } from '../../constants/presets';
 import { GARMENT_PRINT, GARMENT_SHAPES, LATHE_SPECS, isGarment, isLathe, type MatName } from '../../lib/objectSpecs';
 
 /**
@@ -117,7 +117,7 @@ export function LayoutThumb({ layout }: { layout: LayoutDef }) {
   );
 }
 
-function BottleShape({ kind, x, w, h }: { kind: string; x: number; w: number; h: number }) {
+function BottleShape({ kind, x, w, h, label = '#caff5c' }: { kind: string; x: number; w: number; h: number; label?: string }) {
   // Proportional silhouette: body, shoulder, cap; plus a label band.
   const bodyH = kind === 'jar' ? h * 0.68 : kind === 'dropper' ? h * 0.62 : kind === 'vial' ? h * 0.72 : h * 0.76;
   const capW = kind === 'jar' ? w * 1.03 : kind === 'vial' ? w * 0.78 : kind === 'dropper' ? w * 0.5 : w * 0.58;
@@ -126,7 +126,7 @@ function BottleShape({ kind, x, w, h }: { kind: string; x: number; w: number; h:
   return (
     <g>
       <rect x={x - w / 2} y={92 - bodyH} width={w} height={bodyH} rx={Math.min(w * 0.18, 6)} fill={kind === 'vial' ? '#e0f2fe' : '#f1f5f9'} stroke="#cbd5e1" strokeWidth={0.8} />
-      <rect x={x - w / 2 + 0.5} y={92 - bodyH * 0.78} width={w - 1} height={bodyH * 0.5} fill="#caff5c" opacity={0.9} />
+      <rect x={x - w / 2 + 0.5} y={92 - bodyH * 0.78} width={w - 1} height={bodyH * 0.5} fill={label} opacity={0.9} />
       {kind === 'dropper' ? (
         <>
           <rect x={x - capW / 2} y={92 - bodyH - (h - bodyH) * 0.4} width={capW} height={(h - bodyH) * 0.4} fill="#c8a96a" />
@@ -283,6 +283,23 @@ function ObjectThumb({ preset }: { preset: ObjectPreset }) {
         </>
       );
     }
+    case 'label-roll':
+      return (
+        <>
+          <path d="M 34 22 L 66 22 L 66 50 L 82 82 L 44 82 L 34 60 Z" fill="#e8e2d3" {...stroke} />
+          <ellipse cx={34} cy={42} rx={15} ry={20} fill="#efe9db" {...stroke} />
+          <ellipse cx={34} cy={42} rx={6} ry={8} fill="#b08654" />
+          <path d="M 50 27 L 64 27 L 64 45 L 51 45 Z M 52 50 L 65 50 L 72 64 L 57 64 Z M 59 68 L 74 68 L 79 79 L 63 79 Z" fill={ACCENT} />
+        </>
+      );
+    case 'peel-sticker':
+      return (
+        <>
+          <rect x={12} y={22} width={76} height={58} rx={3} fill="#e8e2d3" {...stroke} />
+          <path d="M 18 28 L 82 28 L 82 52 L 58 74 L 18 74 Z" fill={ACCENT} />
+          <path d="M 82 52 L 58 74 Q 56 56 62 50 Q 70 48 82 52 Z" fill="#f8fafc" {...stroke} />
+        </>
+      );
     default: {
       const [bx, by, bz] = presetBoundsMm(preset);
       const flat = by < Math.min(bx, bz) * 0.2;
@@ -318,6 +335,29 @@ export function ModelThumb({ preset }: { preset: PackagingPreset }) {
         </g>
       );
     }
+    if (preset.kind === 'vial-kit') {
+      const { box, vial } = preset.dimensions;
+      const at = kitLayout(vial, preset.count ?? 5);
+      const s = 84 / Math.max(box.width, box.depth);
+      const [w, h, d] = [vial.diameter * s, vial.height * s, box.depth * s];
+      return (
+        <>
+          <rect x={50 - (box.width * s) / 2} y={50 - d / 2} width={box.width * s} height={d} rx={2} fill={PALETTE.front} />
+          <rect x={52.5 - (box.width * s) / 2} y={52.5 - d / 2} width={box.width * s - 5} height={d - 5} rx={1} fill="#f1f5f9" />
+          {Array.from({ length: preset.count ?? 5 }, (_, i) => {
+            const x = 50 + ((i % at.columns) - (at.columns - 1) / 2) * at.stepX * s;
+            const y = 50 + (Math.floor(i / at.columns) - (at.rows - 1) / 2) * at.stepZ * s;
+            return (
+              <g key={i}>
+                <rect x={x - w * 0.36} y={y - h / 2} width={w * 0.72} height={h * 0.2} rx={0.8} fill="#94a3b8" />
+                <rect x={x - w / 2} y={y - h * 0.27} width={w} height={h * 0.77} rx={1.6} fill="#bfdbfe" />
+                <rect x={x - w / 2} y={y - h * 0.12} width={w} height={h * 0.48} fill="#caff5c" />
+              </g>
+            );
+          })}
+        </>
+      );
+    }
     if (preset.category === 'set') {
       const { box, vial } = preset.dimensions;
       const s = 76 / Math.max(box.height, box.width + vial.diameter * 1.35);
@@ -337,6 +377,18 @@ export function ModelThumb({ preset }: { preset: PackagingPreset }) {
       );
     }
     const { diameter, height } = preset.dimensions;
+    if (preset.count) {
+      const n = preset.count;
+      const s = 88 / (diameter * (1 + (n - 1) * ROW_STEP));
+      const colors = ['#caff5c', '#a78bfa', '#7dd3fc', '#fda4af', '#fdba74'];
+      return (
+        <g transform={`translate(0 ${(height * s) / 2 - 42})`}>
+          {Array.from({ length: n }, (_, i) => (
+            <BottleShape key={i} kind={preset.kind} x={50 + (i - (n - 1) / 2) * diameter * ROW_STEP * s} w={diameter * s} h={height * s} label={colors[i]} />
+          ))}
+        </g>
+      );
+    }
     const s = 78 / Math.max(height, diameter * 1.2);
     return <BottleShape kind={preset.kind} x={50} w={diameter * s} h={height * s} />;
   }, [preset]);

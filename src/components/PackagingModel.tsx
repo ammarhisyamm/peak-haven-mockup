@@ -6,8 +6,12 @@ import {
   FINISHES,
   MM_PER_UNIT,
   boardThickness,
-  facesForCategory,
+  ROW_BEND,
+  ROW_STEP,
+  facesOf,
+  kitLayout,
   presetBoundsMm,
+  rowFaces,
   type ArtworkMap,
   type BottlePreset,
   type BoxFace,
@@ -224,7 +228,7 @@ function useArtworkTextures(artwork: ArtworkMap, faces: FaceKey[]): TextureMap {
  * between layout instances.
  */
 export function useSceneTextures(artwork: ArtworkMap, preset: PackagingPreset, asDieline?: boolean): TextureMap {
-  const faces = useMemo<FaceKey[]>(() => [...facesForCategory(preset.category), 'dieline'], [preset.category]);
+  const faces = useMemo<FaceKey[]>(() => [...facesOf(preset), 'dieline'], [preset]);
   const loaded = useArtworkTextures(artwork, faces);
   const dieline = useMemo(() => buildDieline(preset), [preset]);
   const dielineTexture = loaded.dieline ?? null;
@@ -275,6 +279,14 @@ function printSurfaces(preset: PackagingPreset, textures: TextureMap): Surfaces 
     if (isVialLabel && hasAlpha(texture)) out[face] = { aspect: w / h, safe: [0.33, 0.67, 0, 1] };
     else out[face] = { aspect: textureAspect(texture) ?? 1, overlay: true };
   }
+  if (preset.category === 'bottle') {
+    // Every label of a line-up has the size of the first.
+    const { w, h } = buildDieline(preset).panels[0];
+    for (const face of rowFaces(preset).slice(1)) {
+      const texture = textures[face];
+      if (texture) out[face] = hasAlpha(texture) ? { aspect: w / h, safe: [0.33, 0.67, 0, 1] } : { aspect: textureAspect(texture) ?? 1, overlay: true };
+    }
+  }
   return out;
 }
 
@@ -282,7 +294,10 @@ function printSurfaces(preset: PackagingPreset, textures: TextureMap): Surfaces 
 export function usePrintTextures(loaded: TextureMap, preset: PackagingPreset, placement: Placement, baseColor: string, finish: FinishId): TextureMap {
   const textures = useMemo<TextureMap>(() => {
     const repeats = preset.category === 'object' && TOP_REPEATS_FRONT.has(preset.kind);
-    return repeats && loaded.front && !loaded.back ? { ...loaded, back: loaded.front } : loaded;
+    if (repeats && loaded.front && !loaded.back) return { ...loaded, back: loaded.front };
+    // Vials without their own label repeat the first one.
+    const bare = rowFaces(preset).filter((face) => !loaded[face]);
+    return bare.length && loaded.front ? { ...loaded, ...Object.fromEntries(bare.map((face) => [face, loaded.front])) } : loaded;
   }, [loaded, preset]);
   const surfaces = useMemo(() => printSurfaces(preset, textures), [preset, textures]);
   return usePlacedTextures(textures, surfaces, placement, FINISHES[finish].baseColor ?? baseColor);
@@ -329,6 +344,7 @@ function PanelBox({
   size,
   thickness,
   corrugated = false,
+  rigid = false,
   textures,
   baseColor,
   finish,
@@ -337,6 +353,8 @@ function PanelBox({
   size: [number, number, number];
   thickness: number;
   corrugated?: boolean;
+  /** Stiff board, as in gift and kit boxes: a lid with a closing flap and nothing at the sides. */
+  rigid?: boolean;
   openRef: MutableRefObject<number>;
 }) {
   const [w, h, d] = size;
@@ -412,6 +430,7 @@ function PanelBox({
       <mesh geometry={geometries.walls} material={slots.walls} />
       {/* Dust flaps hinge on the side walls and lie under the closed lid. */}
       {!corrugated &&
+        !rigid &&
         [1, -1].map((side, i) => (
           <group key={side} ref={dustRefs[i]} position={[side * (w / 2 - 1.3 * t), h - 1.6 * t, 0]}>
             <mesh geometry={geometries.dust} material={interior} rotation={[0, (side * Math.PI) / 2, 0]} />
@@ -694,6 +713,91 @@ function VialSetMesh({
   );
 }
 
+/** Products side by side on a shallow arc, the middle one nearest the viewer, each with its own label. */
+function BottleRow({ preset, unitsPerMm, labelShift, ...surface }: SurfaceProps & { preset: BottlePreset; unitsPerMm: number; labelShift: number }) {
+  const d = preset.dimensions.diameter * unitsPerMm;
+  const faces = rowFaces(preset);
+  return (
+    <group>
+      {faces.map((face, i) => {
+        const side = faces.length > 1 ? (i / (faces.length - 1)) * 2 - 1 : 0;
+        return (
+          // Each one turns a little towards the viewer, so the outer labels read as well as the middle one.
+          <group
+            key={face}
+            position={[((side * (faces.length - 1)) / 2) * d * ROW_STEP, 0, (0.5 - side * side) * d * ROW_BEND]}
+            rotation={[0, 0.1 - side * 0.05 * (faces.length - 1), 0]}
+          >
+            <BottleMesh preset={preset} unitsPerMm={unitsPerMm} labelFace={face} labelShift={labelShift} {...surface} />
+          </group>
+        );
+      })}
+    </group>
+  );
+}
+
+/** Hinged kit box with its vials lying in foam, labels up. */
+function VialKitMesh({
+  preset,
+  unitsPerMm: k,
+  openRef,
+  labelShift,
+  ...surface
+}: SurfaceProps & { preset: SetPreset; unitsPerMm: number; openRef: MutableRefObject<number>; labelShift: number }) {
+  const { box, vial } = preset.dimensions;
+  const count = preset.count ?? 5;
+  const at = useMemo(() => kitLayout(vial, count), [vial, count]);
+  const board = boardThickness(preset);
+  const vialPreset = useMemo<BottlePreset>(
+    () => ({ ...preset, id: `${preset.id}-vial`, category: 'bottle', kind: 'vial', dimensions: vial, count: undefined }),
+    [preset, vial],
+  );
+  const spots = useMemo(
+    () =>
+      Array.from({ length: count }, (_, i): [number, number] => [
+        ((i % at.columns) - (at.columns - 1) / 2) * at.stepX * k,
+        (Math.floor(i / at.columns) - (at.rows - 1) / 2) * at.stepZ * k,
+      ]),
+    [at, count, k],
+  );
+
+  const foam = useDisposable(() => {
+    const w = (box.width - 2 * board - 0.6) * k;
+    const d = (box.depth - 2 * board - 0.6) * k;
+    const shape = new THREE.Shape();
+    shape.moveTo(-w / 2, -d / 2).lineTo(w / 2, -d / 2).lineTo(w / 2, d / 2).lineTo(-w / 2, d / 2).closePath();
+    // A snug bed for each vial, with rounded corners as foam is cut.
+    const [hw, hh, r] = [vial.diameter * 0.52 * k, (vial.height / 2 + 1) * k, vial.diameter * 0.12 * k];
+    for (const [x, z] of spots) {
+      const y = -z;
+      const hole = new THREE.Path();
+      hole.moveTo(x - hw + r, y - hh);
+      hole.lineTo(x + hw - r, y - hh).quadraticCurveTo(x + hw, y - hh, x + hw, y - hh + r);
+      hole.lineTo(x + hw, y + hh - r).quadraticCurveTo(x + hw, y + hh, x + hw - r, y + hh);
+      hole.lineTo(x - hw + r, y + hh).quadraticCurveTo(x - hw, y + hh, x - hw, y + hh - r);
+      hole.lineTo(x - hw, y - hh + r).quadraticCurveTo(x - hw, y - hh, x - hw + r, y - hh);
+      shape.holes.push(hole);
+    }
+    const g = new THREE.ExtrudeGeometry(shape, { depth: (at.foam - board) * k, bevelEnabled: false, curveSegments: 6 });
+    g.rotateX(-Math.PI / 2);
+    return g;
+  }, [box, board, at, vial, spots, k]);
+  const foamMaterial = useDisposable(() => new THREE.MeshPhysicalMaterial({ color: '#e9e9e7', roughness: 1 }), []);
+
+  return (
+    <group>
+      <PanelBox size={[box.width * k, box.height * k, box.depth * k]} thickness={board * k} rigid openRef={openRef} {...surface} />
+      <mesh geometry={foam} material={foamMaterial} position={[0, board * k, 0]} />
+      {spots.map(([x, z], i) => (
+        // On its back, neck away from the viewer.
+        <group key={i} position={[x, at.axis * k, z + (vial.height / 2) * k]} rotation={[-Math.PI / 2, 0, 0]}>
+          <BottleMesh preset={vialPreset} unitsPerMm={k} labelFace="label" labelShift={labelShift} {...surface} />
+        </group>
+      ))}
+    </group>
+  );
+}
+
 /* ------------------------------------------------------------------ */
 /* Public component                                                   */
 /* ------------------------------------------------------------------ */
@@ -719,8 +823,12 @@ export default function PackagingModel({ preset, textures, finish, baseColor, op
   // `key` remounts on preset change so all per-shape resources are released together.
   switch (preset.category) {
     case 'bottle':
+      if (preset.count) return <BottleRow key={preset.id} preset={preset} unitsPerMm={layout.unitsPerMm} labelShift={labelShift} {...surface} />;
       return <BottleMesh key={preset.id} preset={preset} unitsPerMm={layout.unitsPerMm} labelShift={labelShift} {...surface} />;
     case 'set':
+      if (preset.kind === 'vial-kit') {
+        return <VialKitMesh key={preset.id} preset={preset} unitsPerMm={layout.unitsPerMm} openRef={openRef} labelShift={labelShift} {...surface} />;
+      }
       return (
         <VialSetMesh
           key={preset.id}

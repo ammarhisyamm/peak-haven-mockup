@@ -2,7 +2,7 @@ import { frontPrintSize } from '../../components/ObjectModels';
 import { getModelLayout } from '../../components/PackagingModel';
 import { buildDieline } from '../dieline';
 import { LATHE_SPECS } from '../objectSpecs';
-import { facesForCategory, type FaceKey, type PackagingPreset } from '../../constants/presets';
+import { facesOf, type FaceKey, type PackagingPreset } from '../../constants/presets';
 
 /** A label designed inside the app. All sizes are in mm, text sizes in points, y points down. */
 
@@ -214,7 +214,7 @@ export function coverLabel(design: LabelDesign, item: Pick<ImageItem, 'w' | 'h'>
 
 /** The side of the product a label made here is printed on. */
 export function labelFace(preset: PackagingPreset): FaceKey {
-  return preset.category === 'set' ? 'label' : facesForCategory(preset.category)[0];
+  return preset.category === 'set' ? 'label' : facesOf(preset)[0];
 }
 
 /** Degrees to turn a wrapped label so that its unlocked text and logos face the front. */

@@ -9,6 +9,7 @@ import {
   LATHE_SPECS,
   isGarment,
   isLathe,
+  rollShape,
   type CompositeKind,
   type GarmentKind,
   type LatheKind,
@@ -597,6 +598,137 @@ function taperedFace(top: number, bottom: number, height: number, zTop: number, 
 /** Artwork that always shows (base color when empty), e.g. printed packaging faces. */
 function printedFace(out: MeshDesc[], w: number, h: number, pos: Vec3, rot: Vec3 = [0, 0, 0], back = false, r = 0, uv?: [number, number, number, number]) {
   out.push({ geometry: artPlane(w, h, r, uv), mat: back ? 'artBack' : 'art', position: pos, rotation: rot });
+}
+
+/** Gives every facet its own shading, so ridges and rims stay crisp. */
+function creased(g: THREE.BufferGeometry) {
+  const flat = g.toNonIndexed();
+  flat.computeVertexNormals();
+  g.dispose();
+  return flat;
+}
+
+/** A roll of labels on backing paper, with the end of the strip unrolled towards the viewer. */
+function buildLabelRoll(w: number, h: number, d: number): MeshDesc[] {
+  const out: MeshDesc[] = [];
+  const { r, leave, bend, flat, depth } = rollShape(h, d);
+  const cz = -depth / 2 + r;
+  const width = w * 1.08;
+  const lift = d * 0.004;
+  const leaveZ = cz + r * Math.sin(leave);
+  const bendZ = leaveZ + bend * Math.sin(leave);
+  const [bendLength, end] = [bend * leave, bend * leave + flat];
+  /** A point on the strip and its outward normal, `s` along the strip from where it leaves the roll. */
+  const at = (s: number, off: number): { p: [number, number]; n: [number, number] } => {
+    let n: [number, number];
+    let p: [number, number];
+    if (s <= 0) {
+      const a = leave + s / r;
+      n = [Math.sin(a), Math.cos(a)];
+      p = [cz + r * n[0], r + r * n[1]];
+    } else {
+      const a = Math.max(leave - s / bend, 0);
+      n = [Math.sin(a), Math.cos(a)];
+      p = s < bendLength ? [bendZ - bend * n[0], bend - bend * n[1]] : [bendZ + s - bendLength, 0];
+    }
+    return { p: [p[0] + n[0] * off, p[1] + n[1] * off], n };
+  };
+  /** A piece of the strip; its top is the end nearest the roll. */
+  const patch = (from: number, to: number, across: number, off: number) => {
+    const steps = Math.max(2, Math.ceil((to - from) / (r * 0.05)));
+    const g = new THREE.PlaneGeometry(across, 1, 1, steps);
+    const { position, normal } = g.attributes;
+    for (let i = 0; i <= steps; i++) {
+      const { p, n } = at(from + ((to - from) * i) / steps, off);
+      for (const k of [0, 1]) {
+        position.setXYZ(i * 2 + k, position.getX(i * 2 + k), p[1], p[0]);
+        normal.setXYZ(i * 2 + k, 0, n[1], n[0]);
+      }
+    }
+    return g;
+  };
+  // Once around the roll, meeting itself underneath.
+  const start = -(leave + Math.PI * 0.98) * r;
+  out.push({ geometry: patch(start, end, width, lift), mat: 'interior' });
+  const pitch = h * 1.1;
+  for (let to = end - h * 0.09; to - h > start; to -= pitch) {
+    out.push({ geometry: patch(to - h, to, w, lift * 1.6), mat: 'art' });
+  }
+
+  // The wound layers show as fine rings on the sides, around a cardboard core.
+  const core = r * 0.42;
+  const half = width / 2;
+  const rings: THREE.Vector2[] = [];
+  const count = 26;
+  for (let i = 0; i <= count; i++) {
+    const x = half - (i % 2) * d * 0.0035;
+    rings.push(new THREE.Vector2(core + ((r - core) * i) / count, x));
+  }
+  const side: Vec3 = [0, 0, -Math.PI / 2];
+  const layers = new THREE.LatheGeometry(
+    [...rings.map((p) => new THREE.Vector2(p.x, -p.y)), ...rings.reverse()],
+    96,
+  );
+  out.push({ geometry: creased(layers), mat: 'interior', position: [0, r, cz], rotation: side });
+  const tubeR = [core * 0.86, core];
+  const tubeProfile = [
+    [tubeR[0], -half],
+    [tubeR[1], -half * 1.004],
+    [tubeR[1], half * 1.004],
+    [tubeR[0], half],
+    [tubeR[0], -half],
+  ].map(([x, y]) => new THREE.Vector2(x, y));
+  out.push({ geometry: creased(new THREE.LatheGeometry(tubeProfile, 72)), mat: 'cork', position: [0, r, cz], rotation: side });
+  return out;
+}
+
+/** A sticker on its backing paper, with one corner curling up to show its back. */
+function buildPeelSticker(w: number, h: number): MeshDesc[] {
+  const n = 72;
+  const small = Math.min(w, h);
+  const corner = small * 0.07;
+  const peel = small * 0.52;
+  const curl = peel / 2.7;
+  const base = small * 0.008;
+  const surface = (off: number, back: boolean) => {
+    const g = new THREE.PlaneGeometry(w, h, n, n);
+    const pos = g.attributes.position;
+    const e = Math.SQRT1_2;
+    // Distance along the diagonal from the middle to where the corner starts to lift.
+    const fold = ((w + h) / 2) * e - peel;
+    for (let i = 0; i < pos.count; i++) {
+      const y = pos.getY(i);
+      const over = Math.max(Math.abs(y) - (h / 2 - corner), 0);
+      const x = pos.getX(i) * ((w / 2 - corner + Math.sqrt(Math.max(corner * corner - over * over, 0))) / (w / 2));
+      const u = (x - y) * e - fold;
+      let [dx, up, nu, nz] = [0, 0, 0, 1];
+      if (u > 0) {
+        const a = u / curl;
+        dx = curl * Math.sin(a) - u;
+        up = curl * (1 - Math.cos(a));
+        nu = -Math.sin(a);
+        nz = Math.cos(a);
+      }
+      pos.setXYZ(i, x + (dx + nu * off) * e, y - (dx + nu * off) * e, up + nz * off);
+      g.attributes.uv.setXY(i, x / w + 0.5, y / h + 0.5);
+    }
+    if (back) {
+      const index = g.index!;
+      for (let i = 0; i < index.count; i += 3) {
+        const a = index.getX(i);
+        index.setX(i, index.getX(i + 1));
+        index.setX(i + 1, a);
+      }
+    }
+    g.computeVertexNormals();
+    return g;
+  };
+  const flat: Vec3 = [-Math.PI / 2, 0, 0];
+  return [
+    { geometry: slab(w * 1.2, h * 1.2, base, corner * 0.6), mat: 'interior', position: [0, base / 2, 0], rotation: flat },
+    { geometry: surface(0, true), mat: 'paper', position: [0, base + EPS * 0.5, 0], rotation: flat },
+    { geometry: surface(small * 0.016, false), mat: 'art', position: [0, base + EPS * 0.5, 0], rotation: flat },
+  ];
 }
 
 function buildBook(w: number, h: number, d: number, _ctx: BuildContext, kind: 'book' | 'magazine' | 'notebook'): MeshDesc[] {
@@ -1375,6 +1507,10 @@ function buildComposite(kind: CompositeKind, w: number, h: number, d: number, ct
       }
       break;
     }
+    case 'label-roll':
+      return buildLabelRoll(w, h, d);
+    case 'peel-sticker':
+      return buildPeelSticker(w, h);
     case 'insert': {
       const shape = roundedRectShape(w, d, w * 0.02);
       const n = 3;

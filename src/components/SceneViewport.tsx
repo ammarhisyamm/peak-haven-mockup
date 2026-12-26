@@ -24,7 +24,7 @@ import { getBackdrop } from '../lib/backdrops';
 import SmoothMotion, { screenRatio } from './SmoothMotion';
 import StudioEnvironment from './StudioEnvironment';
 import { getLayout, placeInstances, type LayoutId } from '../constants/layouts';
-import { canOpen, type ArtworkMap, type FinishId, type PackagingPreset } from '../constants/presets';
+import { canOpen, rowFaces, type ArtworkMap, type FinishId, type PackagingPreset } from '../constants/presets';
 import type { ViewSettings } from '../state/settings';
 import { type ColorAdjust } from '../lib/colorAdjust';
 import type { Placement } from '../lib/artPlacement';
@@ -71,6 +71,11 @@ const VIEW_DIRECTIONS: Record<ViewName, Vec3> = {
 /** Low, flat objects show their top at 3/4, so they are seen from higher up. */
 const FLAT_ANGLE: Vec3 = [0.55, 1.5, 1.5];
 const ROUND_ANGLE: Vec3 = [0.35, 0.46, 1.7];
+/** Down into an open kit, so every label can be read. */
+const KIT_ANGLE: Vec3 = [0.4, 1.15, 1.35];
+/** Nearly straight on, so the labels of a line-up all face the viewer. */
+const ROW_ANGLE: Vec3 = [0.16, 0.3, 1.7];
+const ROLL_ANGLE: Vec3 = [0.8, 0.75, 1.4];
 
 interface Framing {
   target: THREE.Vector3;
@@ -87,8 +92,18 @@ function computeFraming(bounds: THREE.Box3, aspect: number, direction: Vec3, roo
   // Use the narrower of the vertical/horizontal FOV so the scene fits either way.
   const hFov = 2 * Math.atan(Math.tan(vFov / 2) * aspect);
   const fov = Math.min(vFov, hFov);
-  const distance = (sphere.radius / Math.sin(fov / 2)) * 1.3 * room;
+  let distance = (sphere.radius / Math.sin(fov / 2)) * 1.3 * room;
   const dir = new THREE.Vector3(...direction).normalize();
+  const size = bounds.getSize(new THREE.Vector3());
+  if (size.x > 2 * size.y && size.x > 3 * size.z) {
+    // A row of products is far from round: come as close as its own width and height allow.
+    const right = new THREE.Vector3(0, 1, 0).cross(dir).normalize();
+    const up = dir.clone().cross(right);
+    const half = size.multiplyScalar(0.5);
+    const reach = (axis: THREE.Vector3) => Math.abs(axis.x) * half.x + Math.abs(axis.y) * half.y + Math.abs(axis.z) * half.z;
+    const fit = Math.max(reach(right) / Math.tan(hFov / 2), reach(up) / Math.tan(vFov / 2)) * 1.25 + reach(dir);
+    distance = Math.min(distance, fit * room);
+  }
   return {
     target: sphere.center.clone(),
     position: sphere.center.clone().addScaledVector(dir, distance),
@@ -459,8 +474,10 @@ const SceneViewport = forwardRef<SceneViewportHandle, SceneViewportProps>(functi
   // Labels curve away on round products, so 3/4 turns them less.
   const round = preset.category === 'bottle' || (preset.category === 'object' && isLathe(preset.kind));
   const requested = view.dir ?? layoutDef.view ?? VIEW_DIRECTIONS.angle;
-  const flat = preset.category === 'object' && (FLAT_KINDS.includes(preset.kind) || preset.kind === 'insert' || preset.kind === 'sleeve-box');
-  const direction = flat && requested === VIEW_DIRECTIONS.angle ? FLAT_ANGLE : round && requested === VIEW_DIRECTIONS.angle ? ROUND_ANGLE : requested;
+  const flat = preset.category === 'object' && (FLAT_KINDS.includes(preset.kind) || ['insert', 'sleeve-box', 'peel-sticker'].includes(preset.kind));
+  const angle =
+    preset.kind === 'vial-kit' ? KIT_ANGLE : rowFaces(preset).length ? ROW_ANGLE : preset.kind === 'label-roll' ? ROLL_ANGLE : flat ? FLAT_ANGLE : round ? ROUND_ANGLE : VIEW_DIRECTIONS.angle;
+  const direction = requested === VIEW_DIRECTIONS.angle ? angle : requested;
   const framingKey = `${preset.id}:${layoutId}:${sizeKey}:${view.nonce}:${lidUp}`;
   const initial = useMemo(() => computeFraming(bounds, 16 / 10, direction), []); // eslint-disable-line react-hooks/exhaustive-deps
 

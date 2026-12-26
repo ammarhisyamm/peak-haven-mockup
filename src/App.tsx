@@ -37,11 +37,12 @@ import {
   formatDimensions,
   getPreset,
   resolvePreset,
+  rowFaces,
   type FaceKey,
 } from './constants/presets';
 import { buildDieline, dielineSvg } from './lib/dieline';
 import { frontTurn, labelFace, type LabelDesign } from './lib/label/model';
-import { labelPdf, useLabelPicture } from './lib/label/render';
+import { labelPdf, useLabelPictures } from './lib/label/render';
 import { DRAFT_ID, saveLabel, saveProject, toStoredProject, type StoredProject } from './lib/projects';
 import { useEditor, type EditorDoc } from './state/editor';
 import { DEFAULT_PRINT, DEFAULT_SETTINGS, type PrintSetup, type ViewSettings } from './state/settings';
@@ -189,9 +190,21 @@ export default function App() {
   /* ---------------- Label made in the app ---------------- */
 
   const label = doc.label ?? null;
-  const labelUrl = useLabelPicture(label);
   const face = labelFace(preset);
-  const artwork = useMemo(() => (label ? { ...doc.artwork, [face]: labelUrl } : doc.artwork), [label, doc.artwork, face, labelUrl]);
+  // A line-up shows the products of the design from left to right; everything else the one being edited.
+  const products = useMemo(() => {
+    if (!label) return [];
+    const row = rowFaces(preset).length;
+    return row ? Array.from({ length: Math.min(row, label.products.length) }, (_, i) => i) : [label.product];
+  }, [label, preset]);
+  const labelUrls = useLabelPictures(label, products);
+  const artwork = useMemo(() => {
+    if (!label) return doc.artwork;
+    const next = { ...doc.artwork, [face]: labelUrls[0] ?? null };
+    // An upload for one vial goes before the design; with fewer products than vials they start over.
+    rowFaces(preset).slice(1).forEach((f, i) => (next[f] ??= labelUrls[(i + 1) % labelUrls.length] ?? null));
+    return next;
+  }, [label, doc.artwork, face, preset, labelUrls]);
   const changeLabel = useCallback(
     (next: LabelDesign, key?: string) => {
       // A new label on a bottle starts with its text turned to the front instead of the middle of the wrap.
@@ -381,8 +394,14 @@ export default function App() {
           onUnitChange={(unit) => patchSettings({ unit })}
           onSelect={(presetId) => {
             if (presetId === doc.presetId) return;
-            const color = getPreset(presetId).defaultColor;
-            update({ presetId, size: null, open: 0, ...(color ? { baseColor: color } : {}) });
+            const { defaultColor: color, kind } = getPreset(presetId);
+            // A label stays on the vial when it moves into a set or kit, or out of it.
+            const [from, to] = [labelFace(presetRef.current), labelFace(getPreset(presetId))];
+            const { artwork } = docRef.current;
+            const vials = [presetRef.current, getPreset(presetId)].every((p) => p.category === 'bottle' || p.category === 'set');
+            const moved = vials && from !== to && artwork[from] && !artwork[to] ? { artwork: { ...artwork, [to]: artwork[from], [from]: null } } : {};
+            // A kit is about the vials inside.
+            update({ presetId, size: null, ...moved, open: kind === 'vial-kit' ? 1 : 0, ...(color ? { baseColor: color } : {}) });
           }}
           onSize={(size) => update({ size })}
         />

@@ -18,12 +18,12 @@ import { Input } from '../ui/input';
 const FEATURED: Record<LibraryGroup, string[]> = {
   Boxes: ['B034', 'M01', 'GB01'],
   'Bottles & jars': ['D010', 'BS01', 'J050'],
-  Vials: ['V10', 'S10', 'V03'],
+  Vials: ['V10', 'VR5', 'K10'],
   'Food & drink': ['FS01', 'FP01', 'P01'],
   'Cups & containers': ['CM01', 'CP01', 'CB01'],
   Clothing: ['AT01', 'AH01', 'AC01'],
   Devices: ['DP01', 'DL01', 'DW01'],
-  'Print & labels': ['PB01', 'L01', 'PC01'],
+  'Print & labels': ['LR01', 'LP01', 'PB01'],
   'Signs & display': ['OB01', 'OF01', 'OR01'],
 };
 

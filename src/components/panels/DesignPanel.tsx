@@ -4,7 +4,8 @@ import {
   FACE_LABELS,
   FINISHES,
   FINISH_ORDER,
-  facesForCategory,
+  facesOf,
+  rowFaces,
   type ArtworkMap,
   type FaceKey,
   type FinishId,
@@ -104,6 +105,7 @@ export default function DesignPanel({
   const multiFace = preset.category === 'box' || preset.category === 'set';
   // Boxes take a full dieline; bottles and stickers take the label artwork directly.
   const mainFace: FaceKey = designed ? labelFace(preset) : multiFace ? 'dieline' : 'front';
+  const row = rowFaces(preset);
   const fixedColor = FINISHES[finish].baseColor;
   const dielineAspect = useMemo(() => {
     const { width, height } = buildDieline(preset);
@@ -121,9 +123,11 @@ export default function DesignPanel({
           hint={
             multiFace
               ? 'PDF, PNG or JPG. A logo or picture goes on every side. For full control, upload a filled-in dieline.'
+              : row.length
+                ? 'Label for the first vial, PDF or image. The others repeat it until they get their own.'
               : preset.category === 'bottle'
                 ? 'Label artwork, PDF or image. It wraps around the front of the body.'
-                : preset.category === 'object'
+                : preset.category === 'object' && preset.kind !== 'label-roll' && preset.kind !== 'peel-sticker'
                   ? 'Front artwork, PDF or image. Add a back design below.'
                   : 'Sticker artwork, PDF or image, printed on the front.'
           }
@@ -134,9 +138,17 @@ export default function DesignPanel({
           <PenLine data-icon="inline-start" />
           {designed ? 'Edit this design' : 'Design it here'}
         </Button>
-        {preset.category === 'object' && (
+        {preset.category === 'object' && preset.kind !== 'label-roll' && preset.kind !== 'peel-sticker' && (
           <ul className="mt-4 space-y-2">
             <FaceUploadRow face="back" label="Back design" url={artwork.back} onChange={onUpload} />
+          </ul>
+        )}
+
+        {row.length > 1 && (
+          <ul className="mt-4 space-y-2">
+            {row.slice(1).map((face) => (
+              <FaceUploadRow key={face} face={face} label={`${FACE_LABELS[face]} label`} url={artwork[face]} onChange={onUpload} />
+            ))}
           </ul>
         )}
 
@@ -153,7 +165,7 @@ export default function DesignPanel({
             </Button>
             {facesOpen && (
               <ul className="mt-2 space-y-2">
-                {facesForCategory(preset.category).map((face) => (
+                {facesOf(preset).map((face) => (
                   <FaceUploadRow
                     key={face}
                     face={face}

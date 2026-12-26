@@ -72,7 +72,9 @@ export type CompositeKind =
   | 'frame'
   | 'billboard'
   | 'sign'
-  | 'insert';
+  | 'insert'
+  | 'label-roll'
+  | 'peel-sticker';
 
 export type ObjectKind = LatheKind | GarmentKind | CompositeKind;
 
@@ -406,9 +408,25 @@ export function objectBoundsMm(kind: ObjectKind, w: number, h: number, d: number
       return [w, h * 1.1, d];
     case 'mug':
       return [w * 1.45, h, d];
+    case 'label-roll':
+      return [w * 1.1, d, rollShape(h, d).depth];
+    case 'peel-sticker':
+      return [w * 1.22, Math.min(w, h) * 0.3, h * 1.22];
     default:
       return [w, h, d];
   }
+}
+
+/**
+ * Side view of a label roll: how far the strip goes around the roll before it bends down to the floor
+ * (radians from the top), the radius of that bend, and the straight end on the floor.
+ */
+export function rollShape(labelHeight: number, diameter: number) {
+  const r = diameter / 2;
+  const leave = 1.4;
+  const bend = (r * (1 + Math.cos(leave))) / (1 - Math.cos(leave));
+  const flat = labelHeight * 1.25;
+  return { r, leave, bend, flat, depth: r + r * Math.sin(leave) + bend * Math.sin(leave) + flat };
 }
 
 /** Box-like objects whose lid or drawer can be opened. */
