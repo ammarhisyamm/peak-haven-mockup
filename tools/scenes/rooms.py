@@ -318,6 +318,25 @@ def room_plinths():
     sky(.47)
 
 
+FRONT = None  # where a tabletop ends; its front face hangs down from there
+
+
+def room_table():
+    global FRONT
+    FRONT = 1.15
+    wall(-1.75, height=11)
+    r = .075
+    prof = [(math.sin(a) * r, -r + math.cos(a) * r) for a in [i / 8 * math.pi / 2 for i in range(9)]]
+    prof += [(r, y) for y in (-.3, -1, -3, -7)]
+    xs = [-13 + i * 26 / 12 for i in range(13)]
+    v = [(x, y, FRONT + z) for z, y in prof for x in xs]
+    n = len(xs)
+    o = from_faces('front', v, [((j + 1) * n + i, (j + 1) * n + i + 1, j * n + i + 1, j * n + i) for j in range(len(prof) - 1) for i in range(n - 1)])
+    smooth(o, 50)
+    softbox(3.2, 9, .8)
+    sky(.42, (.97, .98, 1))
+
+
 # ---------------------------------------------------------------- bake
 
 def unwrap(o, margin):
@@ -391,6 +410,12 @@ for loop, c in zip(floor.data.loops, [(0, 0), (1, 0), (1, 1), (0, 1)]):
 from_faces('apron', [(-40, -.001, 40), (40, -.001, 40), (40, -.001, 8), (-40, -.001, 8)], [(0, 1, 2, 3)])
 
 f = bake(floor, FLOOR_PX, 'floor')
+if FRONT is not None:
+    # Past its edge there is only the ground, far below; the front face must not sit in the dark.
+    for o in [o for o in bpy.data.objects if o.name in ('floor', 'apron')]:
+        bpy.data.objects.remove(o)
+    from_faces('top', [(-13, 0, FRONT), (13, 0, FRONT), (13, 0, -1.75), (-13, 0, -1.75)], [(0, 1, 2, 3)])
+    from_faces('ground', [(-40, -7, 40), (40, -7, 40), (40, -7, -4), (-40, -7, -4)], [(0, 1, 2, 3)])
 w = bake(walls, WALL_PX, 'walls')
 if FOOT is not None:
     # Under the wall it is dark; keep that from bleeding into the last visible row.

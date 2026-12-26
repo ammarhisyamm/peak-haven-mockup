@@ -75,7 +75,19 @@ const ROUND_ANGLE: Vec3 = [0.35, 0.46, 1.7];
 const KIT_ANGLE: Vec3 = [0.4, 1.15, 1.35];
 /** Nearly straight on, so the labels of a line-up all face the viewer. */
 const ROW_ANGLE: Vec3 = [0.16, 0.3, 1.7];
+/** Straight into a gift box, as if standing in front of it. */
+const GIFT_ANGLE: Vec3 = [0, 1.62, 1.12];
+const WINDOW_ANGLE: Vec3 = [0.3, 0.36, 1.7];
+const HERO_ANGLE: Vec3 = [0, 0.32, 1.7];
 const ROLL_ANGLE: Vec3 = [0.8, 0.75, 1.4];
+
+/** Products with a view of their own. */
+const KIND_ANGLES: Partial<Record<PackagingPreset['kind'], Vec3>> = {
+  'vial-kit': KIT_ANGLE,
+  'vial-gift': GIFT_ANGLE,
+  'vial-window': WINDOW_ANGLE,
+  'label-roll': ROLL_ANGLE,
+};
 
 interface Framing {
   target: THREE.Vector3;
@@ -85,8 +97,10 @@ interface Framing {
 
 /** Sets are framed wider than a plain background, so the podium and props are in the picture. */
 const SET_ROOM = 1.3;
+/** A table scene is all about the product; there is nothing beside it to show. */
+const TABLE_ROOM = 1.08;
 
-function computeFraming(bounds: THREE.Box3, aspect: number, direction: Vec3, room = 1): Framing {
+function computeFraming(bounds: THREE.Box3, aspect: number, direction: Vec3, room = 1, close = false): Framing {
   const sphere = bounds.getBoundingSphere(new THREE.Sphere());
   const vFov = THREE.MathUtils.degToRad(FOV);
   // Use the narrower of the vertical/horizontal FOV so the scene fits either way.
@@ -95,7 +109,7 @@ function computeFraming(bounds: THREE.Box3, aspect: number, direction: Vec3, roo
   let distance = (sphere.radius / Math.sin(fov / 2)) * 1.3 * room;
   const dir = new THREE.Vector3(...direction).normalize();
   const size = bounds.getSize(new THREE.Vector3());
-  if (size.x > 2 * size.y && size.x > 3 * size.z) {
+  if (close || (size.x > 2 * size.y && size.x > 3 * size.z)) {
     // A row of products is far from round: come as close as its own width and height allow.
     const right = new THREE.Vector3(0, 1, 0).cross(dir).normalize();
     const up = dir.clone().cross(right);
@@ -120,12 +134,15 @@ function CameraRig({
   direction,
   framingKey,
   room,
+  close,
 }: {
   bounds: THREE.Box3;
   direction: Vec3;
   framingKey: string;
   /** Extra distance, as a factor. */
   room: number;
+  /** Fit the outline instead of the sphere around it. */
+  close: boolean;
 }) {
   const camera = useThree((s) => s.camera);
   const controls = useThree((s) => s.controls) as unknown as OrbitControlsLike | null;
@@ -134,7 +151,7 @@ function CameraRig({
   const progress = useRef(1);
 
   useEffect(() => {
-    goal.current = computeFraming(bounds, aspect, direction, room);
+    goal.current = computeFraming(bounds, aspect, direction, room, close);
     progress.current = 0;
     if (controls) {
       controls.minDistance = goal.current.radius * 0.6;
@@ -476,7 +493,8 @@ const SceneViewport = forwardRef<SceneViewportHandle, SceneViewportProps>(functi
   const requested = view.dir ?? layoutDef.view ?? VIEW_DIRECTIONS.angle;
   const flat = preset.category === 'object' && (FLAT_KINDS.includes(preset.kind) || ['insert', 'sleeve-box', 'peel-sticker'].includes(preset.kind));
   const angle =
-    preset.kind === 'vial-kit' ? KIT_ANGLE : rowFaces(preset).length ? ROW_ANGLE : preset.kind === 'label-roll' ? ROLL_ANGLE : flat ? FLAT_ANGLE : round ? ROUND_ANGLE : VIEW_DIRECTIONS.angle;
+    KIND_ANGLES[preset.kind] ??
+    (preset.category === 'bottle' && preset.hero ? HERO_ANGLE : rowFaces(preset).length ? ROW_ANGLE : flat ? FLAT_ANGLE : round ? ROUND_ANGLE : VIEW_DIRECTIONS.angle);
   const direction = requested === VIEW_DIRECTIONS.angle ? angle : requested;
   const framingKey = `${preset.id}:${layoutId}:${sizeKey}:${view.nonce}:${lidUp}`;
   const initial = useMemo(() => computeFraming(bounds, 16 / 10, direction), []); // eslint-disable-line react-hooks/exhaustive-deps
@@ -659,7 +677,7 @@ const SceneViewport = forwardRef<SceneViewportHandle, SceneViewportProps>(functi
         touches={{ ONE: panMode ? THREE.TOUCH.PAN : THREE.TOUCH.ROTATE, TWO: THREE.TOUCH.DOLLY_PAN }}
         target={initial.target.toArray()}
       />
-      <CameraRig bounds={bounds} direction={direction} framingKey={framingKey} room={set ? SET_ROOM : 1} />
+      <CameraRig bounds={bounds} direction={direction} framingKey={framingKey} room={set ? (set.room === 'table' ? TABLE_ROOM : SET_ROOM) : 1} close={preset.kind === 'vial-gift' || (preset.category === 'bottle' && !!preset.hero)} />
     </Canvas>
   );
 });

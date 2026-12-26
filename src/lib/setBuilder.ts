@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { KEY_LIGHT, STUDIO_LIGHT, SUN_LIGHT, type LightSetup } from './light';
-import { FLOOR_LIGHT, SURFACES, loadRoom, loadSurface, type RoomAssets, type SurfaceAssets, type SurfaceId } from './rooms';
+import { FLOOR_EDGE, FLOOR_LIGHT, SURFACES, loadRoom, loadSurface, type RoomAssets, type SurfaceAssets, type SurfaceId } from './rooms';
 import { Random, type Paint, type Piece, type PodiumStyle, type StudioSet } from './studioSets';
 
 /** Turns a StudioSet into three.js objects. Used by the viewport and by the small previews alike. */
@@ -287,13 +287,15 @@ const SURFACE_GLSL = /* glsl */ `
   uniform float uTile;
   uniform float uGrain;
   uniform vec3 uGain;
+  uniform vec3 uMean;
+  uniform float uCalm;
   vec3 surfaceColor(vec3 p, vec3 n) {
     vec3 w = pow(abs(n), vec3(6.0));
     w /= w.x + w.y + w.z;
     vec2 zy = mix(p.zy, p.yz, uGrain);
     vec2 xy = mix(p.xy, p.yx, uGrain);
     vec3 c = texture2D(uSurface, p.xz / uTile).rgb * w.y + texture2D(uSurface, zy / uTile + 0.31).rgb * w.x + texture2D(uSurface, xy / uTile + 0.17).rgb * w.z;
-    return c * uGain;
+    return mix(c, uMean, uCalm) * uGain;
   }
   // Bright tops level off gently instead of turning flat white.
   vec3 shoulder(vec3 c) {
@@ -435,6 +437,8 @@ export async function loadSet(set: StudioSet): Promise<SetAssets> {
 export interface RoomLight {
   map: THREE.Texture;
   toSet: THREE.Matrix4;
+  /** The floor ends here towards the viewer. */
+  edge?: number;
 }
 
 export interface BuiltSet {
@@ -464,7 +468,23 @@ export interface BuiltSet {
 }
 
 /** How far props may go back before they meet the walls. */
-const BACK_LIMIT: Record<StudioSet['room'], number> = { studio: -2.6, window: -3.6, leaves: -3, arches: -3, steps: -1, curtain: -2.9, slats: -3.6, plinths: -0.9 };
+const BACK_LIMIT: Record<StudioSet['room'], number> = { studio: -2.6, window: -3.6, leaves: -3, arches: -3, steps: -1, curtain: -2.9, slats: -3.6, plinths: -0.9, table: -1.6 };
+
+/** The triangles of a shape behind and in front of `z`, as two shapes sharing the same points. */
+function splitByDepth(g: THREE.BufferGeometry, z: number): [THREE.BufferGeometry, THREE.BufferGeometry] {
+  const index = g.index!;
+  const pos = g.attributes.position;
+  const sides: [number[], number[]] = [[], []];
+  for (let i = 0; i < index.count; i += 3) {
+    const t = [index.getX(i), index.getX(i + 1), index.getX(i + 2)];
+    sides[pos.getZ(t[0]) + pos.getZ(t[1]) + pos.getZ(t[2]) > 3 * z ? 1 : 0].push(...t);
+  }
+  return sides.map((list) => {
+    const part = new THREE.BufferGeometry();
+    for (const [name, attribute] of Object.entries(g.attributes)) part.setAttribute(name, attribute);
+    return part.setIndex(list);
+  }) as [THREE.BufferGeometry, THREE.BufferGeometry];
+}
 
 export function buildSet(set: StudioSet, bounds: THREE.Box3, { room, surfaces }: SetAssets): BuiltSet {
   const { radius: unit } = productSize(bounds);
@@ -485,6 +505,8 @@ export function buildSet(set: StudioSet, bounds: THREE.Box3, { room, surfaces }:
       uTile: { value: s.tile },
       uGrain: { value: s.grain ? 1 : 0 },
       uGain: { value: gain },
+      uMean: { value: s.mean },
+      uCalm: { value: paint.calm ?? 0 },
     };
   };
   const looks = (paint: Paint) => (paint.color ? new THREE.Color(paint.color) : surfaces.get(paint.surface)!.mean.clone());
@@ -516,7 +538,11 @@ export function buildSet(set: StudioSet, bounds: THREE.Box3, { room, surfaces }:
 
   // The floor runs on past its light picture; the last pixels carry on to the edge.
   const [x0, x1, z0, z1] = FLOOR_LIGHT;
-  const floorGeometry = new THREE.PlaneGeometry(80, 46).rotateX(-Math.PI / 2).translate(0, 0, 17);
+  const edge = FLOOR_EDGE[set.room];
+  const floorGeometry =
+    edge === undefined
+      ? new THREE.PlaneGeometry(80, 46).rotateX(-Math.PI / 2).translate(0, 0, 17)
+      : new THREE.PlaneGeometry(26, edge + 6).rotateX(-Math.PI / 2).translate(0, 0, (edge - 6) / 2);
   const fp = floorGeometry.attributes.position;
   floorGeometry.setAttribute(
     'uv',
@@ -528,8 +554,15 @@ export function buildSet(set: StudioSet, bounds: THREE.Box3, { room, surfaces }:
   if (mirror) {
     floor.onBeforeRender = (gl, scene, camera) => mirror.render(gl, scene as THREE.Scene, camera as THREE.PerspectiveCamera, floor);
   }
-  const walls = new THREE.Mesh(room.walls, roomMaterial(set.wall, room.wallLight, 0));
-  for (const mesh of [floor, walls]) {
+  const roomMeshes: THREE.Mesh[] = [floor];
+  if (edge === undefined) roomMeshes.push(new THREE.Mesh(room.walls, roomMaterial(set.wall, room.wallLight, 0)));
+  else {
+    // The front of the table is made of the same stuff as its top.
+    const [back, front] = splitByDepth(room.walls, 0);
+    trash.push(back, front);
+    roomMeshes.push(new THREE.Mesh(back, roomMaterial(set.wall, room.wallLight, 0)), new THREE.Mesh(front, roomMaterial(set.floor, room.wallLight, 0)));
+  }
+  for (const mesh of roomMeshes) {
     mesh.scale.setScalar(unit);
     mesh.renderOrder = -3;
     mesh.userData.noFloorShadow = true;
@@ -594,7 +627,7 @@ export function buildSet(set: StudioSet, bounds: THREE.Box3, { room, surfaces }:
     const home = mesh.userData.home as THREE.Vector3;
     const own = mesh.userData.reach / unit;
     x = THREE.MathUtils.clamp(x + home.x / unit, -4.5, 4.5);
-    z = THREE.MathUtils.clamp(z + home.z / unit, Math.min(BACK_LIMIT[set.room] + own, home.z / unit), 4);
+    z = THREE.MathUtils.clamp(z + home.z / unit, Math.min(BACK_LIMIT[set.room] + own, home.z / unit), edge === undefined ? 4 : edge - own);
     // Slides around the podium instead of into it.
     const clear = size.outer / unit + own * 0.95;
     const d = Math.hypot(x, z);
@@ -630,7 +663,7 @@ export function buildSet(set: StudioSet, bounds: THREE.Box3, { room, surfaces }:
     unit,
     floorY,
     bounds: box,
-    roomLight: { map: room.floorLight, toSet: uToSet.value },
+    roomLight: { map: room.floorLight, toSet: uToSet.value, edge },
     light: set.room === 'studio' ? STUDIO_LIGHT : SUN_LIGHT,
     floorColor: looks(set.floor),
     podiumColor: looks(set.podium.paint),

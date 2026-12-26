@@ -77,6 +77,8 @@ function useLoadedSet(backdrop: Backdrop | null): LoadedSet | null {
 
 /** The camera can swing this far to either side before the set turns along with it. */
 const FREE_TURN = THREE.MathUtils.degToRad(18);
+/** A table stays almost square to the view, so its edges run level. */
+const TABLE_TURN = THREE.MathUtils.degToRad(5);
 const POP_MS = 520;
 
 /** A 3D studio set around the product. Props can be dragged over the floor. */
@@ -123,9 +125,10 @@ function StudioSetView({
   useFrame(() => {
     const target = controls?.target;
     const yaw = Math.atan2(camera.position.x - (target?.x ?? 0), camera.position.z - (target?.z ?? 0));
-    if (turn.current === null) turn.current = yaw - THREE.MathUtils.clamp(yaw * 0.35, -FREE_TURN, FREE_TURN);
+    const free = set.room === 'table' ? TABLE_TURN : FREE_TURN;
+    if (turn.current === null) turn.current = yaw - (set.room === 'table' ? 0 : THREE.MathUtils.clamp(yaw * 0.35, -free, free));
     const away = Math.atan2(Math.sin(yaw - turn.current), Math.cos(yaw - turn.current));
-    if (Math.abs(away) > FREE_TURN) turn.current += away - Math.sign(away) * FREE_TURN;
+    if (Math.abs(away) > free) turn.current += away - Math.sign(away) * free;
     built.group.rotation.y = turn.current;
     built.updateTurn();
     lightTurn.current = turn.current;

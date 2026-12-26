@@ -37,6 +37,7 @@ import {
   formatDimensions,
   getPreset,
   resolvePreset,
+  isFittedBox,
   rowFaces,
   type FaceKey,
 } from './constants/presets';
@@ -205,7 +206,9 @@ export default function App() {
     if (!label) return doc.artwork;
     const next = { ...doc.artwork, [face]: labelUrls[0] ?? null };
     // An upload for one vial goes before the design; with fewer products than vials they start over.
-    rowFaces(preset).slice(1).forEach((f, i) => (next[f] ??= labelUrls[(i + 1) % labelUrls.length] ?? null));
+    rowFaces(preset)
+      .slice(1)
+      .forEach((f, i) => (next[f] ??= labelUrls[(i + 1) % labelUrls.length] ?? null));
     return next;
   }, [label, doc.artwork, face, preset, labelUrls]);
   const changeLabel = useCallback(
@@ -400,14 +403,14 @@ export default function App() {
           onUnitChange={(unit) => patchSettings({ unit })}
           onSelect={(presetId) => {
             if (presetId === doc.presetId) return;
-            const { defaultColor: color, kind } = getPreset(presetId);
+            const { defaultColor: color } = getPreset(presetId);
             // A label stays on the vial when it moves into a set or kit, or out of it.
             const [from, to] = [labelFace(presetRef.current), labelFace(getPreset(presetId))];
             const { artwork } = docRef.current;
             const vials = [presetRef.current, getPreset(presetId)].every((p) => p.category === 'bottle' || p.category === 'set');
             const moved = vials && from !== to && artwork[from] && !artwork[to] ? { artwork: { ...artwork, [to]: artwork[from], [from]: null } } : {};
             // A kit is about the vials inside.
-            update({ presetId, size: null, ...moved, open: kind === 'vial-kit' ? 1 : 0, ...(color ? { baseColor: color } : {}) });
+            update({ presetId, size: null, ...moved, open: isFittedBox(getPreset(presetId)) ? 1 : 0, ...(color ? { baseColor: color } : {}) });
           }}
           onSize={(size) => update({ size })}
         />

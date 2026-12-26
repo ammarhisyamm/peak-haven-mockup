@@ -27,6 +27,8 @@ export type PieceShape =
 export interface Paint {
   surface: SurfaceId;
   color?: string;
+  /** 0 shows the surface as it is, 1 only its color. */
+  calm?: number;
 }
 
 export interface Piece {
@@ -181,6 +183,7 @@ export const SET_THEMES: { id: SetTheme; label: string }[] = [
   { id: 'plinths', label: 'Plinths' },
   { id: 'slats', label: 'Slats' },
   { id: 'studio', label: 'Studio' },
+  { id: 'table', label: 'Tabletop' },
 ];
 
 /** Places around the podium, far enough apart that pieces never touch. */
@@ -193,8 +196,27 @@ const LIGHT_FLOORS: SurfaceId[] = ['travertine', 'marble', 'wood', 'terrazzo', '
 const DARK_FLOORS: SurfaceId[] = ['slate', 'walnut'];
 const LIGHT_STONE: SurfaceId[] = ['travertine', 'marble', 'concrete', 'terrazzo'];
 
+/** A colored table against a wall in a light tint of the same color, as in shop photos. */
+export function tableSet(base: string, surface: SurfaceId = 'plaster', tint = 0.24): StudioSet {
+  const [l, c, h] = toLch(base);
+  const dark = l < 0.42;
+  return {
+    room: 'table',
+    wall: { surface: 'plaster', calm: 0.72, color: dark ? toHex([l + 0.12, c * 0.8, h]) : toHex([Math.min(0.9, l + 0.2), c * tint, h]) },
+    floor: { surface, color: base, calm: 0.25 },
+    podium: { style: 'none', paint: { surface: 'plaster' } },
+    pieces: [],
+  };
+}
+
 export function generateSet(theme: SetTheme, base: string, seed: number): StudioSet {
   const r = new Random(seed);
+  if (theme === 'table') {
+    // The offered tones are pale; a table needs a fuller one to stand out from its wall.
+    const [l, c, h] = toLch(base);
+    const full = l < 0.5 ? base : toHex([Math.min(l, 0.8) - r.range(0.02, 0.14), c < 0.02 ? c : Math.min(Math.max(c * 1.8, 0.09), 0.17), h + r.range(-8, 8)]);
+    return tableSet(full, r.pick(['plaster', 'concrete', 'plaster']), r.range(0.16, 0.42));
+  }
   const p = makePalette(base, r);
   const painted = (color: string, surface: SurfaceId = 'plaster'): Paint => ({ surface, color });
   const natural = (surface: SurfaceId): Paint => ({ surface });

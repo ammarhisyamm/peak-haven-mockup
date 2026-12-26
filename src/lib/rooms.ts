@@ -7,7 +7,7 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
  * a repeating picture of a real material. The app multiplies the two, so any room works in any material and color.
  */
 
-export type RoomId = 'studio' | 'window' | 'leaves' | 'arches' | 'steps' | 'curtain' | 'slats' | 'plinths';
+export type RoomId = 'studio' | 'window' | 'leaves' | 'arches' | 'steps' | 'curtain' | 'slats' | 'plinths' | 'table';
 export type SurfaceId =
   | 'plaster'
   | 'concrete'
@@ -23,6 +23,9 @@ export type SurfaceId =
 
 /** The part of the floor covered by a room's light picture: x from, x to, z from, z to, in product radii. */
 export const FLOOR_LIGHT = [-9, 9, -6, 8] as const;
+
+/** Where the floor of a room ends towards the viewer, in product radii: the front edge of a table. */
+export const FLOOR_EDGE: Partial<Record<RoomId, number>> = { table: 1.15 };
 
 interface SurfaceInfo {
   /** Width of one repeat, in product radii. */

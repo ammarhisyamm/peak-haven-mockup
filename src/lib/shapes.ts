@@ -20,7 +20,9 @@ export function bottleParts(kind: BottlePreset['kind'], r: number, H: number): B
       return { bodyHeight: H * 0.68, neckRadius: r * 0.94, shoulder: Math.min(r * 0.06, H * 0.05) };
     case 'vial':
       // Closures come in standard sizes that follow the diameter, not the height of the vial.
-      return { bodyHeight: H - Math.min(H * 0.28, r * 1.02), neckRadius: r * 0.56, shoulder: Math.min(r * 0.42, H * 0.12) };
+      return { bodyHeight: H - Math.min(H * 0.3, r * 1.36), neckRadius: r * 0.63, shoulder: Math.min(r * 0.46, H * 0.12) };
+    case 'nasal':
+      return { bodyHeight: H * 0.5, neckRadius: r * 0.66, shoulder: Math.min(r * 0.5, H * 0.09) };
   }
 }
 
@@ -33,7 +35,7 @@ export function labelBand(kind: BottlePreset['kind'], r: number, H: number) {
   const straightBottom = Math.min(r * 0.12, bodyHeight * 0.1);
   const straightTop = bodyHeight - shoulder;
   return {
-    height: (straightTop - straightBottom) * 0.82,
+    height: (straightTop - straightBottom) * (kind === 'vial' ? 0.88 : kind === 'nasal' ? 0.92 : 0.82),
     centerY: (straightTop + straightBottom) / 2,
     straightBottom,
   };

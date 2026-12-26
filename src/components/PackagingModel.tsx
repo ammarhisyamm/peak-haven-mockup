@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type DependencyList, type MutableRefObject } from 'react';
+import { useEffect, useMemo, useRef, useState, type DependencyList, type MutableRefObject, type ReactNode } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
 import {
@@ -9,9 +9,12 @@ import {
   ROW_BEND,
   ROW_STEP,
   facesOf,
+  giftLayout,
+  heroLayout,
   kitLayout,
   presetBoundsMm,
   rowFaces,
+  windowLayout,
   type ArtworkMap,
   type BottlePreset,
   type BoxFace,
@@ -21,9 +24,9 @@ import {
   type SetPreset,
 } from '../constants/presets';
 import { buildDieline, sliceDielineTexture } from '../lib/dieline';
-import { applyCoat, makeGlass } from '../lib/materials';
-import { vialGeometries } from '../lib/vialGeometry';
-import { WALL_SLOTS, flapGeometry, lidGeometry, wallsGeometry } from '../lib/boxGeometry';
+import { applyCoat, depthTexture, makeAluminium, makeGlass, ribbedTexture, shadeEdges } from '../lib/materials';
+import { nasalGeometries, vialGeometries } from '../lib/vialGeometry';
+import { WALL_SLOTS, flapGeometry, lidGeometry, roundedRect, trayGeometry, wallsGeometry } from '../lib/boxGeometry';
 import { getFluteTexture, getGrainTextures } from '../lib/paperTexture';
 import { FULL_WRAP, bottleParts, labelBand, labelFit } from '../lib/shapes';
 import { hasAlpha, isDielineShaped, textureAspect, usePlacedTextures, type Placement, type Surfaces } from '../lib/artPlacement';
@@ -237,8 +240,9 @@ export function useSceneTextures(artwork: ArtworkMap, preset: PackagingPreset, a
     if (asDieline ?? isDielineShaped(textureAspect(dielineTexture) ?? 1, dieline.width / dieline.height)) return sliceDielineTexture(dielineTexture, dieline);
     // Not a dieline: show the whole design on each face instead of cutting it up across the box.
     const faces = LOGO_FACES.filter((face) => dieline.panels.some((p) => p.face === face));
+    if (preset.kind === 'vial-gift') faces.push('inside');
     return Object.fromEntries(faces.map((face) => [face, dielineTexture]));
-  }, [dielineTexture, dieline, asDieline]);
+  }, [dielineTexture, dieline, asDieline, preset]);
   useEffect(
     () => () =>
       Object.values(slices).forEach((t) => {
@@ -268,10 +272,12 @@ function printSurfaces(preset: PackagingPreset, textures: TextureMap): Surfaces 
   }
   const out: Surfaces = {};
   for (const { face, w, h } of buildDieline(preset).panels) {
-    const isVialLabel = face === 'label' || (preset.category === 'bottle' && preset.kind === 'vial');
+    const isVialLabel = face === 'label' || (preset.category === 'bottle' && (preset.kind === 'vial' || preset.kind === 'nasal'));
     const texture = textures[face];
     if (preset.category !== 'bottle' && !isVialLabel) {
-      out[face] = { aspect: w / h };
+      // Below the window, where a logo has room.
+      const below = face === 'front' && preset.category === 'set' && preset.kind === 'vial-window';
+      out[face] = { aspect: w / h, ...(below && { safe: [0.12, 0.88, 0.05, (windowLayout(preset.dimensions.vial).window.bottom / h) * 0.94] }) };
       continue;
     }
     if (!texture) continue;
@@ -279,16 +285,24 @@ function printSurfaces(preset: PackagingPreset, textures: TextureMap): Surfaces 
     if (isVialLabel && hasAlpha(texture)) out[face] = { aspect: w / h, safe: [0.33, 0.67, 0, 1] };
     else out[face] = { aspect: textureAspect(texture) ?? 1, overlay: true };
   }
-  if (preset.category === 'bottle') {
+  if (preset.kind === 'vial-gift') {
+    const { width, depth } = preset.dimensions.box;
+    out.inside = { aspect: (width - 2 * GIFT_INSET) / (depth - 2 * GIFT_INSET), safe: [0.2, 0.8, 0.14, 0.86] };
+  }
+  const row = rowFaces(preset);
+  if (row.length) {
     // Every label of a line-up has the size of the first.
-    const { w, h } = buildDieline(preset).panels[0];
-    for (const face of rowFaces(preset).slice(1)) {
+    const { w, h } = buildDieline(preset).panels.find((p) => p.face === row[0])!;
+    for (const face of row.slice(1)) {
       const texture = textures[face];
       if (texture) out[face] = hasAlpha(texture) ? { aspect: w / h, safe: [0.33, 0.67, 0, 1] } : { aspect: textureAspect(texture) ?? 1, overlay: true };
     }
   }
   return out;
 }
+
+/** How far the lining stays from the edges of a gift box lid, in mm. */
+const GIFT_INSET = 3;
 
 /** Final face textures: artwork placed on each surface in its own proportions. */
 export function usePrintTextures(loaded: TextureMap, preset: PackagingPreset, placement: Placement, baseColor: string, finish: FinishId): TextureMap {
@@ -297,7 +311,8 @@ export function usePrintTextures(loaded: TextureMap, preset: PackagingPreset, pl
     if (repeats && loaded.front && !loaded.back) return { ...loaded, back: loaded.front };
     // Vials without their own label repeat the first one.
     const bare = rowFaces(preset).filter((face) => !loaded[face]);
-    return bare.length && loaded.front ? { ...loaded, ...Object.fromEntries(bare.map((face) => [face, loaded.front])) } : loaded;
+    const first = loaded[rowFaces(preset)[0]];
+    return bare.length && first ? { ...loaded, ...Object.fromEntries(bare.map((face) => [face, first])) } : loaded;
   }, [loaded, preset]);
   const surfaces = useMemo(() => printSurfaces(preset, textures), [preset, textures]);
   return usePlacedTextures(textures, surfaces, placement, FINISHES[finish].baseColor ?? baseColor);
@@ -345,16 +360,25 @@ function PanelBox({
   thickness,
   corrugated = false,
   rigid = false,
+  lined = false,
+  hole,
   textures,
   baseColor,
   finish,
   openRef,
+  children,
 }: SurfaceProps & {
   size: [number, number, number];
   thickness: number;
+  /** Attached to the lid: x from the middle, z from the hinge, y = 0 on its underside. */
+  children?: ReactNode;
   corrugated?: boolean;
   /** Stiff board, as in gift and kit boxes: a lid with a closing flap and nothing at the sides. */
   rigid?: boolean;
+  /** Covered in the base color inside as well, instead of plain board. */
+  lined?: boolean;
+  /** A window in the front wall, measured from its left and bottom edge. */
+  hole?: { left: number; right: number; bottom: number; top: number; radius: number };
   openRef: MutableRefObject<number>;
 }) {
   const [w, h, d] = size;
@@ -378,7 +402,7 @@ function PanelBox({
   }, [w, h, d, t, flapH, dustL, earFront, corrugated]);
 
   const faceMaterials = useMaterials(BOX_FACE_ORDER.length);
-  const [interior, edge] = useMaterials(2);
+  const [interior, edge, lining, liningFront] = useMaterials(4);
 
   const slots = useMemo(() => {
     const face = (f: BoxFace) => faceMaterials[BOX_FACE_ORDER.indexOf(f)];
@@ -387,14 +411,15 @@ function PanelBox({
     walls[WALL_SLOTS.right] = face('right');
     walls[WALL_SLOTS.back] = face('back');
     walls[WALL_SLOTS.left] = face('left');
-    walls[WALL_SLOTS.inside] = interior;
+    walls[WALL_SLOTS.inside] = lined ? lining : interior;
+    walls[WALL_SLOTS.insideFront] = hole ? liningFront : walls[WALL_SLOTS.inside];
     walls[WALL_SLOTS.edge] = edge;
     return {
       walls,
       bottom: [interior, interior, interior, face('bottom'), interior, interior],
       lid: [face('top'), interior, edge],
     };
-  }, [faceMaterials, interior, edge]);
+  }, [faceMaterials, interior, edge, lining, liningFront, lined, hole]);
 
   useEffect(() => {
     BOX_FACE_ORDER.forEach((f, i) => {
@@ -407,7 +432,45 @@ function PanelBox({
       edge.bumpMap = null;
       edge.needsUpdate = true;
     }
-  }, [faceMaterials, interior, edge, textures, baseColor, finish, corrugated]);
+    if (lined) {
+      const color = FINISHES[finish].baseColor ?? baseColor;
+      for (const m of [interior, lining, liningFront]) {
+        applySurface(m, { map: null, baseColor, finish });
+        m.color.set(color).multiplyScalar(0.9);
+      }
+      edge.color.set(color);
+      for (const m of [lining, liningFront]) {
+        m.map = depthTexture();
+        m.needsUpdate = true;
+      }
+    }
+  }, [faceMaterials, interior, edge, lining, liningFront, lined, textures, baseColor, finish, corrugated]);
+
+  // The window is cut out of the front wall by a mask, so the artwork on it stays one piece.
+  const mask = useDisposable(() => {
+    const canvas = document.createElement('canvas');
+    const texture = new THREE.CanvasTexture(canvas);
+    if (!hole) return texture;
+    const scale = 1024 / Math.max(w, h);
+    canvas.width = Math.round(w * scale);
+    canvas.height = Math.round((h - t) * scale);
+    const ctx = canvas.getContext('2d')!;
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.fillStyle = '#000000';
+    ctx.beginPath();
+    ctx.roundRect(hole.left * scale, canvas.height - hole.top * scale, (hole.right - hole.left) * scale, (hole.top - hole.bottom) * scale, hole.radius * scale);
+    ctx.fill();
+    return texture;
+  }, [hole, w, h, t]);
+  useEffect(() => {
+    if (!hole) return;
+    for (const m of [faceMaterials[BOX_FACE_ORDER.indexOf('front')], liningFront]) {
+      m.alphaMap = mask;
+      m.alphaTest = 0.5;
+      m.needsUpdate = true;
+    }
+  }, [hole, mask, faceMaterials, liningFront]);
 
   const lidRef = useRef<THREE.Group>(null);
   const flapRef = useRef<THREE.Group>(null);
@@ -441,8 +504,9 @@ function PanelBox({
         <mesh geometry={geometries.lid} material={slots.lid} />
         {/* Tuck flap: hangs inside the front wall when closed, swings forward as the lid opens. */}
         <group ref={flapRef} position={[0, 0, d - 1.15 * t]}>
-          <mesh geometry={geometries.flap} material={interior} />
+          {!(rigid && lined) && <mesh geometry={geometries.flap} material={interior} />}
         </group>
+        {children}
         {corrugated &&
           [1, -1].map((side) => (
             <mesh
@@ -511,7 +575,8 @@ function BottleMesh({
   finish,
   labelFace = 'front',
   labelShift = 0,
-}: SurfaceProps & { preset: BottlePreset; unitsPerMm: number; labelFace?: FaceKey; labelShift?: number }) {
+  capColor,
+}: SurfaceProps & { preset: BottlePreset; unitsPerMm: number; labelFace?: FaceKey; labelShift?: number; capColor?: string }) {
   const r = (preset.dimensions.diameter / 2) * unitsPerMm;
   const H = preset.dimensions.height * unitsPerMm;
   const { kind } = preset;
@@ -523,7 +588,8 @@ function BottleMesh({
     [r, bodyHeight, neckRadius, shoulder],
   );
 
-  const isVial = kind === 'vial';
+  // Vials and sprays have a body of their own and always carry a label, in the base color until there is artwork.
+  const isVial = kind === 'vial' || kind === 'nasal';
   const labelTexture = textures[labelFace] ?? null;
   const showLabel = isVial || labelTexture !== null;
 
@@ -575,6 +641,10 @@ function BottleMesh({
       parts.push({ geometry: vial.stopper, y: 0, accent: 'rubber' });
       parts.push({ geometry: vial.crimp, y: 0, accent: 'metal' });
       parts.push({ geometry: vial.disc, y: 0, accent: 'plastic' });
+    } else if (kind === 'nasal') {
+      const spray = nasalGeometries({ r, height: H, bodyHeight, neckRadius, shoulder });
+      for (const geometry of [spray.body, ...spray.collars]) parts.push({ geometry, y: 0, accent: 'plastic' });
+      parts.push({ geometry: spray.cover, y: 0, accent: 'glass' });
     } else {
       const lidR = r * 1.03;
       parts.push({
@@ -592,11 +662,14 @@ function BottleMesh({
   const [bodyMaterial] = useMaterials(1);
   const labelMaterial = useDisposable(
     () =>
-      new THREE.MeshPhysicalMaterial({
-        polygonOffset: true,
-        polygonOffsetFactor: -1,
-        polygonOffsetUnits: -1,
-      }),
+      shadeEdges(
+        new THREE.MeshPhysicalMaterial({
+          polygonOffset: true,
+          polygonOffsetFactor: -1,
+          polygonOffsetUnits: -1,
+        }),
+        0.42,
+      ),
     [],
   );
   const capMaterial = useDisposable(
@@ -608,13 +681,17 @@ function BottleMesh({
     [],
   );
   const aluminiumMaterial = useDisposable(
-    () => new THREE.MeshPhysicalMaterial({ color: '#d5d9de', roughness: 0.3, metalness: 0.65 }),
+    makeAluminium,
     [],
   );
-  const glassMaterial = useDisposable(() => makeGlass('#f4f9fc', 0.07), []);
-  const liquidMaterial = useDisposable(() => makeGlass('#b4d3e6', 0.26, 0.35), []);
-  const plasticMaterial = useDisposable(() => new THREE.MeshPhysicalMaterial({ color: '#e6e8eb', roughness: 0.42 }), []);
-  const rubberMaterial = useDisposable(() => new THREE.MeshPhysicalMaterial({ color: '#8d9299', roughness: 0.75 }), []);
+  const glassMaterial = useDisposable(() => makeGlass(kind === 'nasal' ? '#fbfcfd' : '#f1f4f6', kind === 'nasal' ? 0.08 : 0.14, 0.75, 0.05, 2), [kind]);
+  const liquidMaterial = useDisposable(() => makeGlass('#d3dde3', 0.2, 0.25), []);
+  const plasticMaterial = useDisposable(
+    () => shadeEdges(new THREE.MeshPhysicalMaterial({ roughness: 0.42, clearcoat: 0.25, clearcoatRoughness: 0.45, vertexColors: true }), 0.4),
+    [],
+  );
+  plasticMaterial.color.set(capColor ?? '#ecebe8');
+  const rubberMaterial = useDisposable(() => new THREE.MeshPhysicalMaterial({ color: '#4a4d52', roughness: 0.8 }), []);
   const accentMaterials: Record<CapAccent, THREE.Material> = {
     cap: capMaterial,
     collar: collarMaterial,
@@ -713,6 +790,30 @@ function VialSetMesh({
   );
 }
 
+/** Products packed together for a banner: the largest in the middle and in front, smaller ones to the sides. */
+function HeroRow({ preset, unitsPerMm: k, labelShift, ...surface }: SurfaceProps & { preset: BottlePreset; unitsPerMm: number; labelShift: number }) {
+  const { dimensions, count = 5, hero } = preset;
+  const items = useMemo(
+    () =>
+      heroLayout(dimensions, count, !!hero?.sprays).map(({ x, z, kind, diameter, height }): { x: number; z: number; preset: BottlePreset } => ({
+        x,
+        z,
+        preset: { ...preset, kind, dimensions: { diameter, height }, count: undefined, hero: undefined },
+      })),
+    [preset, dimensions, count, hero],
+  );
+  const reach = Math.max(...items.map((p) => p.x), 1);
+  return (
+    <group>
+      {items.map(({ x, z, preset: item }, i) => (
+        <group key={i} position={[x * k, 0, z * k]} rotation={[0, (-x / reach) * 0.2, 0]}>
+          <BottleMesh preset={item} unitsPerMm={k} labelFace={rowFaces(preset)[i]} labelShift={labelShift} {...surface} />
+        </group>
+      ))}
+    </group>
+  );
+}
+
 /** Products side by side on a shallow arc, the middle one nearest the viewer, each with its own label. */
 function BottleRow({ preset, unitsPerMm, labelShift, ...surface }: SurfaceProps & { preset: BottlePreset; unitsPerMm: number; labelShift: number }) {
   const d = preset.dimensions.diameter * unitsPerMm;
@@ -798,6 +899,164 @@ function VialKitMesh({
   );
 }
 
+/** The label color of vials in a colored box, until they get artwork. */
+const PLAIN_LABEL = '#f5f5f4';
+
+/** Moulded trays: a deeper shade of the box, smooth or with fine ribs (`ribsPerUnit` counts tens). */
+function useTrayMaterial(baseColor: string, finish: FinishId, ribsPerUnit?: number) {
+  const material = useDisposable(() => {
+    if (!ribsPerUnit) return new THREE.MeshPhysicalMaterial({ roughness: 0.6, vertexColors: true, envMapIntensity: 0.8 });
+    const map = ribbedTexture().clone();
+    map.repeat.setScalar(ribsPerUnit);
+    const m = new THREE.MeshPhysicalMaterial({ map, bumpMap: map, bumpScale: 1.2, roughness: 0.75, vertexColors: true, envMapIntensity: 0.8 });
+    m.addEventListener('dispose', () => map.dispose());
+    return m;
+  }, [ribsPerUnit]);
+  material.color.set(FINISHES[finish].baseColor ?? baseColor).multiplyScalar(0.8);
+  return material;
+}
+
+/** Rigid box with a printed lid lining and five vials lying in a moulded tray, the middle one larger. */
+function VialGiftMesh({ preset, unitsPerMm: k, openRef, labelShift, ...surface }: SurfaceProps & { preset: SetPreset; unitsPerMm: number; openRef: MutableRefObject<number>; labelShift: number }) {
+  const { box, vial } = preset.dimensions;
+  const { textures, baseColor, finish } = surface;
+  const at = useMemo(() => giftLayout(vial), [vial]);
+  const board = boardThickness(preset);
+  const faces = rowFaces(preset);
+  const vials = useMemo(
+    () =>
+      at.spots.map(({ x, scale }): { x: number; preset: BottlePreset } => ({
+        x,
+        preset: { ...preset, category: 'bottle', kind: 'vial', count: undefined, dimensions: { diameter: vial.diameter * scale, height: vial.height * scale } },
+      })),
+    [at, preset, vial],
+  );
+  const tray = useDisposable(() => {
+    const pockets = vials.map(({ x, preset: { dimensions: v } }) => ({
+      x: x * k,
+      y: 0,
+      hw: v.diameter * 0.63 * k,
+      hh: (v.height / 2 + v.diameter * 0.12) * k,
+      r: v.diameter * 0.3 * k,
+    }));
+    const inside = 2 * board + 0.4;
+    return trayGeometry((box.width - inside) * k, (box.depth - inside) * k, (at.foam - board) * k, pockets, vial.diameter * 0.07 * k);
+  }, [vials, box, at, board, vial, k]);
+  const trayMaterial = useTrayMaterial(baseColor, finish, 1 / (18 * k));
+
+  const lining = useDisposable(() => new THREE.BoxGeometry((box.width - 2 * GIFT_INSET) * k, 0.5 * k, (box.depth - 2 * GIFT_INSET) * k), [box, k]);
+  // Where the magnets sit under the lining.
+  const magnet = useDisposable(() => {
+    const [hw, hh, soft] = [vial.diameter * 0.5 * k, vial.diameter * 0.13 * k, 0.5 * k];
+    const g = new THREE.ExtrudeGeometry(roundedRect(new THREE.Shape(), 0, 0, hw, hh, hh * 0.6), { depth: 0.1 * k, bevelSize: soft, bevelThickness: soft, bevelSegments: 4, curveSegments: 6 });
+    return g.rotateX(Math.PI / 2);
+  }, [vial, k]);
+  const [plain, print] = useMaterials(2);
+  useEffect(() => {
+    applySurface(plain, { map: null, baseColor, finish });
+    applySurface(print, { map: textures.inside ?? null, baseColor, finish });
+  }, [plain, print, textures.inside, baseColor, finish]);
+
+  return (
+    <group>
+      <PanelBox size={[box.width * k, box.height * k, box.depth * k]} thickness={board * k} rigid lined openRef={openRef} {...surface}>
+        <mesh geometry={lining} material={[plain, plain, plain, print, plain, plain]} position={[0, -0.2 * k, (box.depth / 2) * k]} />
+        {[-1, 1].map((side) => (
+          <mesh key={side} geometry={magnet} material={plain} position={[side * box.width * 0.3 * k, -0.2 * k, box.depth * 0.86 * k]} />
+        ))}
+      </PanelBox>
+      <mesh geometry={tray} material={trayMaterial} position={[0, board * k, 0]} />
+      {vials.map(({ x, preset: item }, i) => (
+        // On its back, neck away from the viewer.
+        <group key={i} position={[x * k, at.axis * k, (item.dimensions.height / 2) * k]} rotation={[-Math.PI / 2, 0, 0]}>
+          <BottleMesh preset={item} unitsPerMm={k} labelFace={faces[i]} labelShift={labelShift} capColor={i === 2 ? (FINISHES[finish].baseColor ?? baseColor) : undefined} {...surface} baseColor={PLAIN_LABEL} finish="matte" />
+        </group>
+      ))}
+    </group>
+  );
+}
+
+/** Slanted reflections on a clear film. */
+function filmTexture(): THREE.Texture {
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = 256;
+  const ctx = canvas.getContext('2d')!;
+  const g = ctx.createLinearGradient(0, 30, 256, 226);
+  const stops: [number, number][] = [[0, 0.16], [0.24, 0.05], [0.42, 0], [0.5, 0.02], [0.52, 0.2], [0.57, 0.16], [0.59, 0.01], [0.64, 0.1], [0.66, 0], [1, 0.03]];
+  stops.forEach(([at, a]) => g.addColorStop(at, `rgba(255,255,255,${a})`));
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, 256, 256);
+  const t = new THREE.CanvasTexture(canvas);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+
+/** Carton with two vials standing in a moulded tray behind a window. */
+function VialWindowMesh({ preset, unitsPerMm: k, openRef, labelShift, ...surface }: SurfaceProps & { preset: SetPreset; unitsPerMm: number; openRef: MutableRefObject<number>; labelShift: number }) {
+  const { box, vial } = preset.dimensions;
+  const { baseColor, finish } = surface;
+  const at = useMemo(() => windowLayout(vial), [vial]);
+  const board = boardThickness(preset);
+  const faces = rowFaces(preset);
+  const vialPreset = useMemo<BottlePreset>(() => ({ ...preset, category: 'bottle', kind: 'vial', dimensions: vial, count: undefined }), [preset, vial]);
+  const hole = useMemo(() => {
+    const { left, right, bottom, top, radius } = at.window;
+    return { left: left * k, right: right * k, bottom: bottom * k, top: top * k, radius: radius * k };
+  }, [at, k]);
+
+  // The tray stands upright behind the window; its pockets hold the back half of the vials.
+  const room = { w: box.width - 2 * board - 0.6, h: box.height - 2 * board - 1, d: box.depth * 0.5 };
+  const tray = useDisposable(() => {
+    const pockets = at.spots.map((x) => ({
+      x: x * k,
+      y: (at.raise + vial.height / 2 - board - room.h / 2) * k,
+      hw: vial.diameter * 0.6 * k,
+      hh: (vial.height / 2 + vial.diameter * 0.08) * k,
+      r: vial.diameter * 0.2 * k,
+    }));
+    return trayGeometry(room.w * k, room.h * k, room.d * k, pockets, vial.diameter * 0.08 * k).rotateX(Math.PI / 2);
+  }, [at, vial, board, room.w, room.h, room.d, k]);
+  const trayMaterial = useTrayMaterial(baseColor, finish);
+
+  const frame = useDisposable(() => {
+    const [hw, hh] = [(hole.right - hole.left) / 2, (hole.top - hole.bottom) / 2];
+    const lip = 0.45 * k;
+    const shape = roundedRect(new THREE.Shape(), 0, 0, hw + lip, hh + lip, hole.radius + lip);
+    shape.holes.push(roundedRect(new THREE.Path(), 0, 0, hw, hh, hole.radius));
+    return new THREE.ExtrudeGeometry(shape, { depth: board * 0.9 * k, bevelSize: 0.12 * k, bevelThickness: 0.12 * k, bevelOffset: -0.12 * k, bevelSegments: 2, curveSegments: 14 });
+  }, [hole, board, k]);
+  const pane = useDisposable(() => {
+    const [hw, hh] = [(hole.right - hole.left) / 2, (hole.top - hole.bottom) / 2];
+    const g = new THREE.ShapeGeometry(roundedRect(new THREE.Shape(), 0, 0, hw, hh, hole.radius), 14);
+    const [pos, uv] = [g.attributes.position, g.attributes.uv];
+    for (let i = 0; i < pos.count; i++) uv.setXY(i, pos.getX(i) / (2 * hw) + 0.5, pos.getY(i) / (2 * hh) + 0.5);
+    return g;
+  }, [hole]);
+  const film = useDisposable(() => {
+    const map = filmTexture();
+    const m = new THREE.MeshBasicMaterial({ map, transparent: true, depthWrite: false, toneMapped: false });
+    m.addEventListener('dispose', () => map.dispose());
+    return m;
+  }, []);
+  const [lip] = useMaterials(1);
+  useEffect(() => applySurface(lip, { map: null, baseColor, finish }), [lip, baseColor, finish]);
+  const middle: [number, number, number] = [((hole.left + hole.right) / 2 - (box.width / 2) * k), (hole.top + hole.bottom) / 2, 0];
+
+  return (
+    <group>
+      <PanelBox size={[box.width * k, box.height * k, box.depth * k]} thickness={board * k} lined hole={hole} openRef={openRef} {...surface} />
+      <mesh geometry={frame} material={lip} position={[middle[0], middle[1], (box.depth / 2 - board * 0.95) * k]} />
+      <mesh geometry={pane} material={film} position={[middle[0], middle[1], (box.depth / 2 - board) * k]} renderOrder={4} />
+      <mesh geometry={tray} material={trayMaterial} position={[0, (board + room.h / 2) * k, (-box.depth / 2 + board + 0.2) * k]} />
+      {at.spots.map((x, i) => (
+        <group key={i} position={[x * k, at.raise * k, box.depth * 0.02 * k]}>
+          <BottleMesh preset={vialPreset} unitsPerMm={k} labelFace={faces[i]} labelShift={labelShift} {...surface} baseColor={PLAIN_LABEL} finish="matte" />
+        </group>
+      ))}
+    </group>
+  );
+}
+
 /* ------------------------------------------------------------------ */
 /* Public component                                                   */
 /* ------------------------------------------------------------------ */
@@ -823,9 +1082,16 @@ export default function PackagingModel({ preset, textures, finish, baseColor, op
   // `key` remounts on preset change so all per-shape resources are released together.
   switch (preset.category) {
     case 'bottle':
+      if (preset.hero) return <HeroRow key={preset.id} preset={preset} unitsPerMm={layout.unitsPerMm} labelShift={labelShift} {...surface} />;
       if (preset.count) return <BottleRow key={preset.id} preset={preset} unitsPerMm={layout.unitsPerMm} labelShift={labelShift} {...surface} />;
       return <BottleMesh key={preset.id} preset={preset} unitsPerMm={layout.unitsPerMm} labelShift={labelShift} {...surface} />;
     case 'set':
+      if (preset.kind === 'vial-gift') {
+        return <VialGiftMesh key={preset.id} preset={preset} unitsPerMm={layout.unitsPerMm} openRef={openRef} labelShift={labelShift} {...surface} />;
+      }
+      if (preset.kind === 'vial-window') {
+        return <VialWindowMesh key={preset.id} preset={preset} unitsPerMm={layout.unitsPerMm} openRef={openRef} labelShift={labelShift} {...surface} />;
+      }
       if (preset.kind === 'vial-kit') {
         return <VialKitMesh key={preset.id} preset={preset} unitsPerMm={layout.unitsPerMm} openRef={openRef} labelShift={labelShift} {...surface} />;
       }

@@ -1,7 +1,7 @@
 import { useMemo } from 'react';
 import * as THREE from 'three';
 import { placeInstances, type LayoutDef } from '../../constants/layouts';
-import { ROW_STEP, kitLayout, presetBoundsMm, type ObjectPreset, type PackagingPreset } from '../../constants/presets';
+import { ROW_STEP, giftLayout, heroLayout, kitLayout, windowLayout, presetBoundsMm, type ObjectPreset, type PackagingPreset } from '../../constants/presets';
 import { GARMENT_PRINT, GARMENT_SHAPES, LATHE_SPECS, isGarment, isLathe, type MatName } from '../../lib/objectSpecs';
 
 /**
@@ -117,12 +117,32 @@ export function LayoutThumb({ layout }: { layout: LayoutDef }) {
   );
 }
 
+const ROW_COLORS = ['#caff5c', '#a78bfa', '#7dd3fc', '#fda4af', '#fdba74'];
+
 function BottleShape({ kind, x, w, h, label = '#caff5c' }: { kind: string; x: number; w: number; h: number; label?: string }) {
   // Proportional silhouette: body, shoulder, cap; plus a label band.
   const bodyH = kind === 'jar' ? h * 0.68 : kind === 'dropper' ? h * 0.62 : kind === 'vial' ? h * 0.72 : h * 0.76;
   const capW = kind === 'jar' ? w * 1.03 : kind === 'vial' ? w * 0.78 : kind === 'dropper' ? w * 0.5 : w * 0.58;
   const top = 92 - h;
   const capColor = kind === 'vial' ? '#cbd5e1' : '#1f2937';
+  if (kind === 'nasal') {
+    const at = (f: number) => 92 - h * f;
+    const bar = (r: number, from: number, to: number, fill = '#ffffff') => (
+      <rect x={x - w * r} y={at(to)} width={w * 2 * r} height={h * (to - from)} rx={Math.min(w * 0.06, 1.5)} fill={fill} stroke="#cbd5e1" strokeWidth={0.6} />
+    );
+    return (
+      <g>
+        {bar(0.29, 0.72, 1, '#e0f2fe')}
+        {bar(0.16, 0.72, 0.88)}
+        {bar(0.09, 0.86, 0.95)}
+        {bar(0.25, 0.6, 0.71)}
+        {bar(0.43, 0.69, 0.75)}
+        {bar(0.34, 0.47, 0.6)}
+        <rect x={x - w / 2} y={at(0.5)} width={w} height={h * 0.5} rx={Math.min(w * 0.2, 6)} fill="#ffffff" stroke="#cbd5e1" strokeWidth={0.8} />
+        <rect x={x - w / 2 + 0.4} y={at(0.4)} width={w - 0.8} height={h * 0.34} fill={label} opacity={0.9} />
+      </g>
+    );
+  }
   return (
     <g>
       <rect x={x - w / 2} y={92 - bodyH} width={w} height={bodyH} rx={Math.min(w * 0.18, 6)} fill={kind === 'vial' ? '#e0f2fe' : '#f1f5f9'} stroke="#cbd5e1" strokeWidth={0.8} />
@@ -358,6 +378,52 @@ export function ModelThumb({ preset }: { preset: PackagingPreset }) {
         </>
       );
     }
+    if (preset.kind === 'vial-gift') {
+      const { box, vial } = preset.dimensions;
+      const s = 88 / box.width;
+      const [w, d] = [88, box.depth * s];
+      return (
+        <>
+          <polygon points={`${50 - w / 2},52 ${50 + w / 2},52 ${50 + w * 0.56},14 ${50 - w * 0.56},14`} fill={PALETTE.body} />
+          <rect x={50 - w / 2} y={52} width={w} height={d} rx={1.5} fill={PALETTE.front} />
+          <rect x={52 - w / 2} y={54} width={w - 4} height={d - 4} rx={1} fill="#1e293b" opacity={0.55} />
+          {giftLayout(vial).spots.map(({ x, scale }, i) => {
+            const [vw, vh] = [vial.diameter * scale * s, vial.height * scale * s];
+            const y = 52 + d / 2;
+            return (
+              <g key={i}>
+                <rect x={50 + x * s - vw * 0.42} y={y - vh / 2} width={vw * 0.84} height={vh * 0.24} rx={0.8} fill="#e2e8f0" />
+                <rect x={50 + x * s - vw / 2} y={y - vh * 0.22} width={vw} height={vh * 0.72} rx={1.4} fill="#e0f2fe" />
+                <rect x={50 + x * s - vw / 2} y={y - vh * 0.1} width={vw} height={vh * 0.48} fill={ROW_COLORS[i]} />
+              </g>
+            );
+          })}
+        </>
+      );
+    }
+    if (preset.kind === 'vial-window') {
+      const { box, vial } = preset.dimensions;
+      const s = 84 / box.height;
+      const { window: hole, spots } = windowLayout(vial);
+      const left = 50 - (box.width * s) / 2;
+      return (
+        <>
+          <rect x={left} y={92 - box.height * s} width={box.width * s} height={box.height * s} rx={1.5} fill={PALETTE.front} />
+          <rect x={left + hole.left * s} y={92 - hole.top * s} width={(hole.right - hole.left) * s} height={(hole.top - hole.bottom) * s} rx={hole.radius * s} fill="#1e293b" opacity={0.6} />
+          {spots.map((x, i) => {
+            const [vw, bottom] = [vial.diameter * s, 92 - hole.bottom * s - 2.5];
+            const vh = (hole.top - hole.bottom) * s - 5;
+            return (
+              <g key={i}>
+                <rect x={50 + x * s - vw / 2} y={bottom - vh} width={vw} height={vh} rx={2} fill="#e0f2fe" />
+                <rect x={50 + x * s - vw / 2} y={bottom - vh * 0.72} width={vw} height={vh * 0.6} fill={ROW_COLORS[i]} />
+              </g>
+            );
+          })}
+          <rect x={50 - box.width * s * 0.28} y={92 - box.height * s * 0.24} width={box.width * s * 0.56} height={3.5} rx={1.75} fill="#ffffff" opacity={0.9} />
+        </>
+      );
+    }
     if (preset.category === 'set') {
       const { box, vial } = preset.dimensions;
       const s = 76 / Math.max(box.height, box.width + vial.diameter * 1.35);
@@ -377,14 +443,27 @@ export function ModelThumb({ preset }: { preset: PackagingPreset }) {
       );
     }
     const { diameter, height } = preset.dimensions;
+    if (preset.hero) {
+      const items = heroLayout(preset.dimensions, preset.count ?? 5, preset.hero.sprays);
+      const s = 92 / (2 * Math.max(...items.map((p) => Math.abs(p.x) + p.diameter / 2)));
+      return (
+        <g transform="translate(0 -24)">
+          {items
+            .map((p, i) => ({ ...p, color: ROW_COLORS[i % ROW_COLORS.length] }))
+            .sort((a, b) => a.z - b.z)
+            .map((p) => (
+              <BottleShape key={p.x} kind={p.kind} x={50 + p.x * s} w={p.diameter * s} h={p.height * s} label={p.color} />
+            ))}
+        </g>
+      );
+    }
     if (preset.count) {
       const n = preset.count;
       const s = 88 / (diameter * (1 + (n - 1) * ROW_STEP));
-      const colors = ['#caff5c', '#a78bfa', '#7dd3fc', '#fda4af', '#fdba74'];
       return (
         <g transform={`translate(0 ${(height * s) / 2 - 42})`}>
           {Array.from({ length: n }, (_, i) => (
-            <BottleShape key={i} kind={preset.kind} x={50 + (i - (n - 1) / 2) * diameter * ROW_STEP * s} w={diameter * s} h={height * s} label={colors[i]} />
+            <BottleShape key={i} kind={preset.kind} x={50 + (i - (n - 1) / 2) * diameter * ROW_STEP * s} w={diameter * s} h={height * s} label={ROW_COLORS[i]} />
           ))}
         </g>
       );

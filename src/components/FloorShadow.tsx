@@ -119,6 +119,7 @@ const PLANE_VERTEX = /* glsl */ `
   }`;
 
 const PLANE_FRAGMENT = /* glsl */ `
+  uniform float uEdge;
   uniform sampler2D uSum;
   uniform sampler2D uSoft;
   uniform float uScale;
@@ -134,6 +135,7 @@ const PLANE_FRAGMENT = /* glsl */ `
   ${ROOM_LIGHT_GLSL}
   varying vec2 vUv;
   void main() {
+    if (vSetP.z > uEdge) discard; // past the edge of the table
     // The projection looks down on the floor, so v runs against world z.
     vec2 uv = vec2(vUv.x, 1.0 - vUv.y);
     vec3 light = texture2D(uSum, uv).rgb * uScale;
@@ -387,6 +389,7 @@ export function shadowMaterial(baker: ShadowBaker): THREE.ShaderMaterial {
       uBounce: { value: new THREE.Color(1, 1, 1) },
       uFloorLight: { value: null as THREE.Texture | null },
       uToSet: { value: new THREE.Matrix4() },
+      uEdge: { value: 1e6 },
     },
     vertexShader: PLANE_VERTEX,
     fragmentShader: PLANE_FRAGMENT,
@@ -413,6 +416,7 @@ export function setSurroundings(material: THREE.ShaderMaterial, light: LightSetu
   u.uInRoom.value = room ? 1 : 0;
   u.uFloorLight.value = room?.map ?? null;
   if (room) u.uToSet.value = room.toSet;
+  u.uEdge.value = room?.edge ?? 1e6;
 }
 
 /** Room for the footprint plus the shadow thrown by the height: centre x, centre z, half size, floor. */

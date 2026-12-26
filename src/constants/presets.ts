@@ -20,7 +20,7 @@ export const LIBRARY_GROUPS = [
 ] as const;
 export type LibraryGroup = (typeof LIBRARY_GROUPS)[number];
 
-export type ModelKind = 'tuck-end' | 'mailer' | 'dropper' | 'serum' | 'jar' | 'vial' | 'vial-set' | 'vial-kit' | 'label';
+export type ModelKind = 'tuck-end' | 'mailer' | 'dropper' | 'serum' | 'jar' | 'vial' | 'nasal' | 'vial-set' | 'vial-kit' | 'vial-gift' | 'vial-window' | 'label';
 
 export interface BoxDimensions {
   width: number;
@@ -52,10 +52,12 @@ export interface BoxPreset extends PresetBase {
 
 export interface BottlePreset extends PresetBase {
   category: 'bottle';
-  kind: 'dropper' | 'serum' | 'jar' | 'vial';
+  kind: 'dropper' | 'serum' | 'jar' | 'vial' | 'nasal';
   dimensions: CylinderDimensions;
   /** A row of this many products side by side, each with its own label. */
   count?: number;
+  /** The row stands close together with the largest in the middle; `sprays` adds a nasal spray at both ends. */
+  hero?: { sprays: boolean };
 }
 
 export interface LabelPreset extends PresetBase {
@@ -66,11 +68,13 @@ export interface LabelPreset extends PresetBase {
 
 /**
  * A box with its vials: `vial-set` is a carton standing next to its vial (box on the left),
- * `vial-kit` a flat hinged box with `count` vials lying in foam. The kit's box follows the vials.
+ * `vial-kit` a flat hinged box with `count` vials lying in foam, `vial-gift` a rigid presentation box with five
+ * vials around a larger one, and `vial-window` a carton with two vials behind a window. Except for `vial-set`,
+ * the box follows the vials.
  */
 export interface SetPreset extends PresetBase {
   category: 'set';
-  kind: 'vial-set' | 'vial-kit';
+  kind: 'vial-set' | 'vial-kit' | 'vial-gift' | 'vial-window';
   count?: number;
   dimensions: { box: BoxDimensions; vial: CylinderDimensions };
 }
@@ -122,6 +126,92 @@ export function kitLayout({ diameter, height }: CylinderDimensions, count: numbe
     },
   };
 }
+
+/** The larger vial in the middle of a gift box. */
+export const GIFT_CENTRE = 1.28;
+
+/** Where the vials of a gift box lie, in mm: `x` from the middle, and the size of each. */
+export function giftLayout({ diameter: d, height }: CylinderDimensions) {
+  const board = 2;
+  const foam = board + 1 + d * GIFT_CENTRE * 0.64;
+  const spots = [-3.55, -1.95, 0, 1.95, 3.55].map((x) => ({ x: x * d, scale: x === 0 ? GIFT_CENTRE : 1 }));
+  return {
+    foam,
+    axis: foam - d * 0.14,
+    spots,
+    box: {
+      width: Math.round(d * 9.8),
+      height: Math.ceil(foam + d * (GIFT_CENTRE * 0.5 - 0.14) + board + 1.5),
+      depth: Math.round(height * GIFT_CENTRE + d * 1.4),
+    },
+  };
+}
+
+/** A window carton: the vials stand on a raised tray, with room for the logo below the window. All in mm. */
+export function windowLayout({ diameter: d, height }: CylinderDimensions) {
+  const width = d * 3.75;
+  const raise = height * 0.8;
+  const box = { width: Math.round(width), height: Math.ceil(raise + height + d * 0.24), depth: Math.round(d * 1.45) };
+  return {
+    raise,
+    spots: [-0.78 * d, 0.78 * d],
+    box,
+    /** The hole in the front: edges measured from the left and the bottom of the box. */
+    window: { left: d * 0.42, right: box.width - d * 0.42, bottom: raise - d * 0.12, top: raise + height * 0.8, radius: d * 0.24 },
+  };
+}
+
+/** The products of a close-packed line-up, left to right, in mm; the middle one is the full size. */
+export function heroLayout({ diameter: d, height }: CylinderDimensions, count: number, sprays: boolean) {
+  const vials = sprays ? count - 2 : count;
+  const middle = (count - 1) / 2;
+  const items = Array.from({ length: count }, (_, i) => {
+    const away = Math.abs(i - middle);
+    const spray = sprays && (i === 0 || i === count - 1);
+    const scale = [1, 0.88, 0.79][Math.min(away, 2)];
+    return spray
+      ? { kind: 'nasal' as const, diameter: d * 0.84, height: d * 3, x: 0, z: -d * 0.1 }
+      : { kind: 'vial' as const, diameter: d * scale, height: height * scale, x: 0, z: d * (0.3 - 0.2 * Math.min(away, vials / 2)) };
+  });
+  for (const side of [-1, 1]) {
+    for (let i = middle + side; i >= 0 && i < count; i += side) {
+      const [near, item] = [items[i - side], items[i]];
+      const gap = ((near.diameter + item.diameter) / 2) * 1.035;
+      item.x = near.x + side * Math.sqrt(Math.max(gap ** 2 - (near.z - item.z) ** 2, 0));
+    }
+  }
+  return items;
+}
+
+const VIAL_BOXES = {
+  'vial-kit': (vial: CylinderDimensions, count: number) => kitLayout(vial, count).box,
+  'vial-gift': (vial: CylinderDimensions) => giftLayout(vial).box,
+  'vial-window': (vial: CylinderDimensions) => windowLayout(vial).box,
+};
+
+/** Boxes made to fit their vials: resizing the vial resizes the box. */
+export function isFittedBox(preset: PackagingPreset): preset is SetPreset & { kind: keyof typeof VIAL_BOXES } {
+  return preset.kind in VIAL_BOXES;
+}
+
+const hero = (id: string, count: number, name: string, vial: CylinderDimensions, sprays = false): BottlePreset => ({
+  ...row(id, count, name, vial),
+  description: 'Products close together for a banner, each with its own label',
+  hero: { sprays },
+});
+
+const fitted = (id: string, kind: 'vial-gift' | 'vial-window', count: number, name: string, type: string, description: string, defaultColor: string, vial: CylinderDimensions): SetPreset => ({
+  id,
+  name,
+  description,
+  group: 'Vials',
+  type,
+  category: 'set',
+  kind,
+  count,
+  defaultColor,
+  dimensions: { box: VIAL_BOXES[kind](vial), vial },
+});
 
 const row = (id: string, count: number, name: string, vial: CylinderDimensions): BottlePreset => ({
   id,
@@ -403,6 +493,16 @@ export const PRESETS: PackagingPreset[] = [
     kind: 'vial',
     dimensions: { diameter: 24, height: 58 },
   },
+  {
+    id: 'NS15',
+    group: 'Vials',
+    type: 'Nasal Spray',
+    name: 'Nasal Spray 15ml',
+    description: 'White spray bottle with a clear cap',
+    category: 'bottle',
+    kind: 'nasal',
+    dimensions: { diameter: 30, height: 108 },
+  },
 
   // Vial + box sets
   {
@@ -429,6 +529,10 @@ export const PRESETS: PackagingPreset[] = [
   // Product lines and kits
   row('VR3', 3, 'Vial Line-up, 3 vials', { diameter: 24, height: 58 }),
   row('VR5', 5, 'Vial Line-up, 5 vials', { diameter: 24, height: 58 }),
+  hero('VH5', 5, 'Hero Line-up, 5 vials', { diameter: 24, height: 58 }),
+  hero('VH7', 7, 'Hero Line-up, 5 vials + 2 sprays', { diameter: 24, height: 58 }, true),
+  fitted('VG5', 'vial-gift', 5, 'Gift Box, 5 vials', 'Gift Box', 'Rigid presentation box with a moulded insert', '#23365c', { diameter: 24, height: 58 }),
+  fitted('VW2', 'vial-window', 2, 'Window Box, 2 vials', 'Window Box', 'Carton with a window and a moulded tray', '#23365c', { diameter: 24, height: 58 }),
   kit('K05', 5, 'Kit Box, 5 vials', { diameter: 24, height: 58 }),
   kit('K10', 10, 'Kit Box, 10 vials', { diameter: 24, height: 58 }),
 
@@ -504,7 +608,7 @@ export type SizeOverride = BoxDimensions | CylinderDimensions;
 export function resolvePreset(preset: PackagingPreset, size: SizeOverride | null): PackagingPreset {
   if (!size) return preset;
   if (preset.category === 'bottle' && 'diameter' in size) return { ...preset, dimensions: size };
-  if (preset.kind === 'vial-kit' && 'diameter' in size) return { ...preset, dimensions: { box: kitLayout(size, preset.count ?? 5).box, vial: size } };
+  if (isFittedBox(preset) && 'diameter' in size) return { ...preset, dimensions: { box: VIAL_BOXES[preset.kind](size, preset.count ?? 5), vial: size } };
   if (preset.kind === 'vial-set' && 'width' in size) return { ...preset, dimensions: { ...preset.dimensions, box: size } };
   if ((preset.category === 'box' || preset.category === 'label' || preset.category === 'object') && 'width' in size) {
     return { ...preset, dimensions: size };
@@ -514,7 +618,7 @@ export function resolvePreset(preset: PackagingPreset, size: SizeOverride | null
 
 /** The editable dimensions of a preset (the box of a set, the vials of a kit). */
 export function editableSize(preset: PackagingPreset): SizeOverride {
-  if (preset.kind === 'vial-kit') return preset.dimensions.vial;
+  if (isFittedBox(preset)) return preset.dimensions.vial;
   return preset.category === 'set' ? preset.dimensions.box : preset.dimensions;
 }
 
@@ -558,7 +662,7 @@ export function canOpen(preset: PackagingPreset): boolean {
 
 /** Board thickness in mm, used for the opening box panels. */
 export function boardThickness(preset: PackagingPreset): number {
-  return preset.kind === 'mailer' ? 3 : preset.kind === 'vial-kit' ? 2 : 0.6;
+  return preset.kind === 'mailer' ? 3 : preset.kind === 'vial-kit' || preset.kind === 'vial-gift' ? 2 : 0.6;
 }
 
 /* ------------------------------------------------------------------ */
@@ -567,20 +671,21 @@ export function boardThickness(preset: PackagingPreset): number {
 
 export type BoxFace = 'right' | 'left' | 'top' | 'bottom' | 'front' | 'back';
 
-/** The labels of the second to fifth product in a line-up. The first one is `front`. */
-export type RowFace = 'front2' | 'front3' | 'front4' | 'front5';
+/** The labels of the second and later products in a line-up or box. The first one is `front`, or `label` in a box. */
+export type RowFace = 'front2' | 'front3' | 'front4' | 'front5' | 'front6' | 'front7';
 
 /**
- * Box faces, `label` for the vial in a vial + box set, the labels of a line-up, and `dieline`: one
+ * Box faces, `inside` for the underside of a gift box lid, `label` for the vial in a vial + box set, the labels of a line-up, and `dieline`: one
  * full-net artwork that is split across every face (see lib/dieline.ts). A per-face upload overrides the dieline.
  */
-export type FaceKey = BoxFace | RowFace | 'label' | 'dieline';
+export type FaceKey = BoxFace | RowFace | 'label' | 'inside' | 'dieline';
 
-const ROW_FACES: (RowFace | 'front')[] = ['front', 'front2', 'front3', 'front4', 'front5'];
+const ROW_FACES: RowFace[] = ['front2', 'front3', 'front4', 'front5', 'front6', 'front7'];
 
-/** The label face of each product in a line-up, left to right; empty for everything else. */
-export function rowFaces(preset: PackagingPreset): (RowFace | 'front')[] {
-  return preset.category === 'bottle' && preset.count ? ROW_FACES.slice(0, preset.count) : [];
+/** The label face of each product that has its own, left to right; empty when there is only one label. */
+export function rowFaces(preset: PackagingPreset): (RowFace | 'front' | 'label')[] {
+  const count = preset.category === 'bottle' ? preset.count : preset.kind === 'vial-gift' || preset.kind === 'vial-window' ? preset.count : 0;
+  return count ? [preset.category === 'set' ? 'label' : 'front', ...ROW_FACES.slice(0, count - 1)] : [];
 }
 
 /** Three.js BoxGeometry material order: [+X, -X, +Y, -Y, +Z, -Z]. */
@@ -600,7 +705,10 @@ export const FACE_LABELS: Record<FaceKey, string> = {
   front3: 'Vial 3',
   front4: 'Vial 4',
   front5: 'Vial 5',
+  front6: 'Vial 6',
+  front7: 'Vial 7',
   label: 'Vial label',
+  inside: 'Inside of the lid',
   dieline: 'Full dieline',
 };
 
@@ -609,7 +717,7 @@ export function facesOf(preset: PackagingPreset): FaceKey[] {
   const { category } = preset;
   if (category === 'bottle' && preset.count) return rowFaces(preset);
   if (category === 'box') return FACE_UI_ORDER;
-  if (category === 'set') return ['label', ...FACE_UI_ORDER];
+  if (category === 'set') return ['label', ...rowFaces(preset).slice(1), ...FACE_UI_ORDER, ...(preset.kind === 'vial-gift' ? (['inside'] as const) : [])];
   if (category === 'object') return ['front', 'back'];
   return ['front'];
 }
@@ -628,7 +736,10 @@ export const EMPTY_ARTWORK: ArtworkMap = {
   front3: null,
   front4: null,
   front5: null,
+  front6: null,
+  front7: null,
   label: null,
+  inside: null,
   dieline: null,
 };
 
@@ -692,9 +803,14 @@ export function presetBoundsMm(preset: PackagingPreset): [number, number, number
   if (preset.category === 'bottle') {
     const { diameter, height } = preset.dimensions;
     const n = preset.count ?? 1;
+    if (preset.hero) {
+      const items = heroLayout(preset.dimensions, n, preset.hero.sprays);
+      const reach = Math.max(...items.map((p) => Math.abs(p.x) + p.diameter / 2));
+      return [reach * 2, Math.max(...items.map((p) => p.height)), Math.max(...items.map((p) => Math.abs(p.z) + p.diameter / 2)) * 2];
+    }
     return [diameter + (n - 1) * diameter * ROW_STEP, height, diameter * (n > 1 ? 1 + ROW_BEND : 1)];
   }
-  if (preset.kind === 'vial-kit') {
+  if (isFittedBox(preset)) {
     const { width, height, depth } = preset.dimensions.box;
     return [width, height, depth];
   }

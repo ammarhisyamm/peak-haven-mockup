@@ -74,7 +74,7 @@ function wallRow(half: number, dist: number, r: number, turn: number, y: number,
 }
 
 /** Material slots of `wallsGeometry`. */
-export const WALL_SLOTS = { front: 0, right: 1, back: 2, left: 3, inside: 4, edge: 5 } as const;
+export const WALL_SLOTS = { front: 0, right: 1, back: 2, left: 3, inside: 4, edge: 5, insideFront: 6 } as const;
 
 /** The four walls of a box as one folded tube, standing on y = 0. Artwork wraps halfway round each corner. */
 export function wallsGeometry(w: number, h: number, d: number, t: number, radius: number): THREE.BufferGeometry {
@@ -91,7 +91,7 @@ export function wallsGeometry(w: number, h: number, d: number, t: number, radius
   for (const [half, dist, turn, slot] of sides) {
     const outer = (y: number) => wallRow(half, dist, r, turn, y);
     b.strip(slot, outer(0), outer(h));
-    b.strip(WALL_SLOTS.inside, wallRow(half - t, dist - t, ri, turn, 0, true), wallRow(half - t, dist - t, ri, turn, h, true));
+    b.strip(slot === WALL_SLOTS.front ? WALL_SLOTS.insideFront : WALL_SLOTS.inside, wallRow(half - t, dist - t, ri, turn, 0, true), wallRow(half - t, dist - t, ri, turn, h, true));
     const rim = (row: ReturnType<typeof wallRow>) => row.map((v) => ({ ...v, n: up, u: (v.u * half * 2) / Math.max(t * 2.2, 1e-4) }));
     b.strip(WALL_SLOTS.edge, rim(outer(h)), rim(wallRow(half - t, dist - t, ri, turn, h)));
   }
@@ -142,5 +142,45 @@ export function flapGeometry(w: number, len: number, t: number, radius: number, 
   s.closePath();
   const g = new THREE.ExtrudeGeometry(s, { depth: t, bevelEnabled: false, curveSegments: 10 });
   g.translate(0, 0, -t);
+  return g;
+}
+
+/** Adds a rounded rectangle around (x, y), drawn clockwise when it is a hole. */
+export function roundedRect<T extends THREE.Path>(path: T, x: number, y: number, hw: number, hh: number, r: number): T {
+  path.moveTo(x - hw + r, y - hh);
+  path.lineTo(x + hw - r, y - hh).absarc(x + hw - r, y - hh + r, r, -Math.PI / 2, 0, false);
+  path.lineTo(x + hw, y + hh - r).absarc(x + hw - r, y + hh - r, r, 0, Math.PI / 2, false);
+  path.lineTo(x - hw + r, y + hh).absarc(x - hw + r, y + hh - r, r, Math.PI / 2, Math.PI, false);
+  path.lineTo(x - hw, y - hh + r).absarc(x - hw + r, y - hh + r, r, Math.PI, Math.PI * 1.5, false);
+  return path;
+}
+
+export interface Pocket {
+  x: number;
+  y: number;
+  /** Half width and half height. */
+  hw: number;
+  hh: number;
+  r: number;
+}
+
+/**
+ * A moulded tray lying in XZ from y = 0 to `height`, with soft-edged pockets right through it. `y` of a pocket
+ * points to the back. The pockets get darker towards the bottom, where little light comes in.
+ */
+export function trayGeometry(w: number, d: number, height: number, pockets: Pocket[], soft: number): THREE.BufferGeometry {
+  const shape = roundedRect(new THREE.Shape(), 0, 0, w / 2, d / 2, Math.min(w, d) * 0.01);
+  for (const p of pockets) shape.holes.push(roundedRect(new THREE.Path(), p.x, p.y, p.hw, p.hh, p.r));
+  const g = new THREE.ExtrudeGeometry(shape, { depth: height - soft, bevelSize: soft, bevelOffset: -soft, bevelThickness: soft, bevelSegments: 5, curveSegments: 10 });
+  g.rotateX(-Math.PI / 2);
+  const pos = g.attributes.position;
+  const uv = g.attributes.uv as THREE.BufferAttribute;
+  const colors = new Float32Array(pos.count * 3);
+  for (let i = 0; i < pos.count; i++) {
+    uv.setXY(i, pos.getX(i), pos.getZ(i));
+    const lit = 0.16 + 0.84 * THREE.MathUtils.smoothstep(pos.getY(i), height * 0.1, height - soft * 0.6);
+    colors.fill(lit, i * 3, i * 3 + 3);
+  }
+  g.setAttribute('color', new THREE.BufferAttribute(colors, 3));
   return g;
 }

@@ -146,8 +146,8 @@ export default function DesignPanel({
 
         {row.length > 1 && (
           <ul className="mt-4 space-y-2">
-            {row.slice(1).map((face) => (
-              <FaceUploadRow key={face} face={face} label={`${FACE_LABELS[face]} label`} url={artwork[face]} onChange={onUpload} />
+            {(multiFace ? row : row.slice(1)).map((face, i) => (
+              <FaceUploadRow key={face} face={face} label={`Vial ${multiFace ? i + 1 : i + 2} label`} url={artwork[face]} onChange={onUpload} />
             ))}
           </ul>
         )}
@@ -165,7 +165,7 @@ export default function DesignPanel({
             </Button>
             {facesOpen && (
               <ul className="mt-2 space-y-2">
-                {facesOf(preset).map((face) => (
+                {facesOf(preset).filter((face) => !row.some((f) => f === face)).map((face) => (
                   <FaceUploadRow
                     key={face}
                     face={face}

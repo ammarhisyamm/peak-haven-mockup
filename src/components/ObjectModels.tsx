@@ -55,10 +55,10 @@ interface BuildContext {
 const EPS = 0.0015;
 
 /** Material slots for wallsGeometry and lidGeometry: printed outside, plain board inside and on the edges. */
-const WALL_MATS: MatName[] = ['body', 'body', 'body', 'body', 'interior', 'interior'];
+const WALL_MATS: MatName[] = ['body', 'body', 'body', 'body', 'interior', 'interior', 'interior'];
 /** A wrapped lid is covered on its outer edges too. */
-const LID_WALL_MATS: MatName[] = ['body', 'body', 'body', 'body', 'interior', 'body'];
-const TRAY_MATS: MatName[] = ['interior', 'interior', 'interior', 'interior', 'shade', 'interior'];
+const LID_WALL_MATS: MatName[] = ['body', 'body', 'body', 'body', 'interior', 'body', 'interior'];
+const TRAY_MATS: MatName[] = ['interior', 'interior', 'interior', 'interior', 'shade', 'interior', 'shade'];
 const LID_MATS: MatName[] = ['body', 'interior', 'body'];
 
 /* ------------------------------------------------------------------ */

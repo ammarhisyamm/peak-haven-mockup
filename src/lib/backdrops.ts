@@ -1,5 +1,5 @@
 import type { SurfaceId } from './rooms';
-import { Random, SET_THEMES, generateSet, makePalette, type SetTheme, type StudioSet } from './studioSets';
+import { Random, SET_THEMES, generateSet, makePalette, tableSet, type SetTheme, type StudioSet } from './studioSets';
 
 /**
  * Scene backdrops: gradients and patterns drawn behind the model, and 3D studio sets with a floor,
@@ -311,6 +311,25 @@ function sparkles(ctx: CanvasRenderingContext2D, w: number, h: number) {
   vignette(ctx, w, h, 0.35);
 }
 
+/** A lit wall behind the product: brightest right behind it, with a second color in one corner. */
+function glow(base: string, edge: string, light: string, corner: string) {
+  return (ctx: CanvasRenderingContext2D, w: number, h: number) => {
+    linear([edge, base, edge], 78)(ctx, w, h);
+    const pool = (x: number, y: number, r: number, color: string, strength: number) => {
+      const g = ctx.createRadialGradient(x, y, 0, x, y, r);
+      // Smooth falloff; a plain two-stop pool shows a bright core.
+      for (let i = 0; i <= 10; i++) {
+        const a = Math.round(strength * Math.pow(1 - (i / 10) ** 2, 2) * 255);
+        g.addColorStop(i / 10, `${color}${a.toString(16).padStart(2, '0')}`);
+      }
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, w, h);
+    };
+    pool(w * 0.98, h, Math.max(w, h) * 0.6, corner, 0.8);
+    pool(w / 2, h * 0.6, Math.max(w * 0.42, h * 0.62), light, 0.9);
+  };
+}
+
 /** Shade of the wall, for the moment before the room has loaded. */
 function backgroundOf(set: StudioSet): string[] {
   const color = set.wall.color ?? NATURAL[set.wall.surface] ?? '#d8d4cd';
@@ -351,6 +370,11 @@ export const BACKDROPS: Backdrop[] = [
   { id: 'g-aurora', label: 'Aurora', kind: 'gradient', draw: linear(['#0f172a', '#134e4a', '#22d3ee'], 120) },
   { id: 'g-midnight', label: 'Midnight', kind: 'gradient', draw: radial('#334155', '#020617') },
 
+  { id: 'g-navy-glow', label: 'Navy glow', kind: 'gradient', draw: glow('#16244f', '#0f1a3c', '#5a6db0', '#352c78') },
+  { id: 'g-plum-glow', label: 'Plum glow', kind: 'gradient', draw: glow('#3a1d4d', '#25122f', '#a067b5', '#7a2f5c') },
+  { id: 'g-forest-glow', label: 'Forest glow', kind: 'gradient', draw: glow('#123a33', '#0b2622', '#4f9a84', '#1f5b63') },
+  { id: 'g-ice', label: 'Ice', kind: 'gradient', draw: glow('#e6edfb', '#dbe6fa', '#ffffff', '#e4defa') },
+
   // Patterns
   { id: 'p-dots', label: 'Polka dots', kind: 'pattern', draw: pattern('#fef3c7', PATTERNS.dots('#fcd34d')) },
   { id: 'p-grid', label: 'Blueprint', kind: 'pattern', draw: pattern('#1e3a8a', PATTERNS.grid('rgba(255,255,255,0.18)')) },
@@ -363,6 +387,11 @@ export const BACKDROPS: Backdrop[] = [
   { id: 'p-memphis', label: 'Memphis', kind: 'pattern', draw: pattern('#f8fafc', PATTERNS.memphis(['#0ea5e9', '#f43f5e', '#facc15', '#111827'])) },
 
   // 3D scenes
+  scene('s-table-orange', 'Orange table', tableSet('#e2622f')),
+  scene('s-table-blue', 'Blue table', tableSet('#6ea3e6')),
+  scene('s-table-lilac', 'Lilac table', tableSet('#a99bd6')),
+  scene('s-table-lime', 'Lime table', tableSet('#c3c948', 'plaster', 0.5)),
+  scene('s-table-navy', 'Navy table', tableSet('#22356b')),
   scene('s-wood', 'Wooden table', {
     room: 'window',
     wall: { surface: 'plaster', color: '#eadfce' },
