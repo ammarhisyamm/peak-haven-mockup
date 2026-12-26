@@ -524,12 +524,12 @@ function BottleMesh({
       const bulbR = r * 0.4;
       const bulbLen = Math.max(capHeight - collarH - bulbR, 0.001);
       parts.push({
-        geometry: new THREE.CylinderGeometry(neckRadius * 1.08, neckRadius * 1.08, collarH, 64),
+        geometry: new THREE.CylinderGeometry(neckRadius * 1.08, neckRadius * 1.08, collarH, 96),
         y: bodyHeight + collarH / 2,
         accent: 'collar',
       });
       parts.push({
-        geometry: new THREE.CapsuleGeometry(bulbR, bulbLen, 12, 48),
+        geometry: new THREE.CapsuleGeometry(bulbR, bulbLen, 20, 72),
         y: bodyHeight + collarH + bulbLen / 2,
         accent: 'cap',
       });
@@ -537,7 +537,7 @@ function BottleMesh({
       const neckH = capHeight * 0.15;
       const capR = r * 0.58;
       parts.push({
-        geometry: new THREE.CylinderGeometry(neckRadius, neckRadius, neckH, 48),
+        geometry: new THREE.CylinderGeometry(neckRadius, neckRadius, neckH, 96),
         y: bodyHeight + neckH / 2,
         accent: 'collar',
       });

@@ -19,6 +19,8 @@ export interface StoredProject {
   artwork: Partial<Record<FaceKey, Blob>>;
   /** Missing in projects saved before scenes were kept. */
   scene?: StoredScene;
+  /** The design as it was uploaded (a PDF keeps its sharp shapes), for making the print file later. */
+  printFile?: File;
 }
 
 const DB_NAME = 'peak-haven-mockups';
@@ -65,6 +67,7 @@ export async function toStoredProject(
   name: string,
   thumbnail: string,
   scene: StoredScene,
+  printFile: File | null,
   id: string = crypto.randomUUID(),
 ): Promise<StoredProject> {
   const { artwork, ...rest } = doc;
@@ -72,5 +75,5 @@ export async function toStoredProject(
   for (const [face, url] of Object.entries(artwork)) {
     if (url) blobs[face as FaceKey] = await (await fetch(url)).blob();
   }
-  return { id, name, updatedAt: Date.now(), thumbnail, doc: rest, artwork: blobs, scene };
+  return { id, name, updatedAt: Date.now(), thumbnail, doc: rest, artwork: blobs, scene, ...(printFile ? { printFile } : {}) };
 }

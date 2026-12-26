@@ -115,12 +115,12 @@ export default function DesignPanel({
           title="Upload"
           hint={
             multiFace
-              ? 'A logo or picture goes on every side. For full control, upload a filled-in dieline.'
+              ? 'PDF, PNG or JPG. A logo or picture goes on every side. For full control, upload a filled-in dieline.'
               : preset.category === 'bottle'
-                ? 'Label artwork. It wraps around the front of the body.'
+                ? 'Label artwork, PDF or image. It wraps around the front of the body.'
                 : preset.category === 'object'
-                  ? 'Front artwork (label, print or screen). Add a back design below.'
-                  : 'Sticker artwork, printed on the front.'
+                  ? 'Front artwork, PDF or image. Add a back design below.'
+                  : 'Sticker artwork, PDF or image, printed on the front.'
           }
           onFile={(f) => onUpload(mainFace, f)}
           onClear={() => onUpload(mainFace, null)}

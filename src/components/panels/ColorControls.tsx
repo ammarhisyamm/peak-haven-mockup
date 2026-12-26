@@ -101,7 +101,7 @@ export default function ColorControls({
             CMYK print preview
           </Label>
           <p className="mt-0.5 text-[11px] text-muted-foreground">
-            Approximates press ink: dot gain and an ink limit. Confirm final colour with a printer proof.
+            Shows the design in coated-paper ink (FOGRA39). Make the CMYK file itself in Print.
           </p>
         </div>
         <Switch id="cmyk-preview" checked={value.cmykPreview} onCheckedChange={(v) => set({ cmykPreview: v })} />

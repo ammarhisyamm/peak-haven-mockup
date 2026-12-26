@@ -1,0 +1,4 @@
+coated.icc (FOGRA39L) and uncoated.icc (FOGRA47L) come from the colord project (data/profiles),
+Copyright 2012 Richard Hughes, released under CC0-1.0:
+https://creativecommons.org/publicdomain/zero/1.0/
+coated.bin and uncoated.bin are colour tables computed from them by tools/print/make_luts.py.

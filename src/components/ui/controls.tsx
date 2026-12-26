@@ -151,7 +151,7 @@ export function Toggle({ checked, onChange, label }: { checked: boolean; onChang
 /* Uploads                                                            */
 /* ------------------------------------------------------------------ */
 
-function firstImage(files: FileList | null | undefined): File | null {
+function firstFile(files: FileList | null | undefined): File | null {
   const file = files?.[0];
   return file ?? null;
 }
@@ -175,7 +175,7 @@ export function DropZone({
   const handleDrop = (e: DragEvent) => {
     e.preventDefault();
     setOver(false);
-    const file = firstImage(e.dataTransfer.files);
+    const file = firstFile(e.dataTransfer.files);
     if (file) onFile(file);
   };
   return (
@@ -215,10 +215,10 @@ export function DropZone({
       <input
         ref={inputRef}
         type="file"
-        accept="image/*"
+        accept="image/*,application/pdf,.pdf"
         className="hidden"
         onChange={(e: ChangeEvent<HTMLInputElement>) => {
-          const file = firstImage(e.target.files);
+          const file = firstFile(e.target.files);
           if (file) onFile(file);
           e.target.value = '';
         }}
@@ -254,7 +254,7 @@ export function FaceUploadRow({
       onDrop={(e) => {
         e.preventDefault();
         setDragOver(false);
-        const file = firstImage(e.dataTransfer.files);
+        const file = firstFile(e.dataTransfer.files);
         if (file) onChange(face, file);
       }}
       className={`flex items-center gap-3 rounded-xl border p-2 transition ${
@@ -290,10 +290,10 @@ export function FaceUploadRow({
       <input
         ref={inputRef}
         type="file"
-        accept="image/*"
+        accept="image/*,application/pdf,.pdf"
         className="hidden"
         onChange={(e) => {
-          const file = firstImage(e.target.files);
+          const file = firstFile(e.target.files);
           if (file) onChange(face, file);
           e.target.value = '';
         }}

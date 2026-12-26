@@ -151,7 +151,7 @@ function openBox(w: number, h: number, d: number, remove: number[]) {
   return g;
 }
 
-function cyl(rTop: number, rBottom: number, h: number, seg = 48, open = false, thetaStart = 0, thetaLen = Math.PI * 2) {
+function cyl(rTop: number, rBottom: number, h: number, seg = 96, open = false, thetaStart = 0, thetaLen = Math.PI * 2) {
   return new THREE.CylinderGeometry(rTop, rBottom, h, seg, 1, open, thetaStart, thetaLen);
 }
 
@@ -1126,7 +1126,7 @@ function buildComposite(kind: CompositeKind, w: number, h: number, d: number, ct
       const R = w / 2;
       const crownH = h * 0.95;
       const sy = crownH / R;
-      const crown = new THREE.SphereGeometry(R, 48, 20, 0, Math.PI * 2, 0, Math.PI / 2);
+      const crown = new THREE.SphereGeometry(R, 96, 40, 0, Math.PI * 2, 0, Math.PI / 2);
       add(crown, 'body', [0, h * 0.05, 0]);
       out[out.length - 1].scale = [1, sy, 1];
       const brimLen = Math.max(d - 2 * R, R * 0.6);

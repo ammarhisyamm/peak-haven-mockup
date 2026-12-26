@@ -15,6 +15,7 @@ import {
   PanelRightOpen,
   PenTool,
   Plus,
+  Printer,
   Redo2,
   RefreshCw,
   Rotate3d,
@@ -26,6 +27,7 @@ import ProductPanel from './components/panels/ProductPanel';
 import DesignPanel from './components/panels/DesignPanel';
 import ScenePanel from './components/panels/ScenePanel';
 import ExportPanel, { exportSizeLabel } from './components/panels/ExportPanel';
+import PrintPanel from './components/panels/PrintPanel';
 import ProjectList from './components/panels/ProjectList';
 import type { VideoResult } from './components/panels/VideoRecorder';
 import {
@@ -38,7 +40,8 @@ import {
 import { buildDieline, dielineSvg } from './lib/dieline';
 import { saveProject, toStoredProject, type StoredProject } from './lib/projects';
 import { useEditor, type EditorDoc } from './state/editor';
-import { DEFAULT_SETTINGS, type ViewSettings } from './state/settings';
+import { DEFAULT_PRINT, DEFAULT_SETTINGS, type PrintSetup, type ViewSettings } from './state/settings';
+import { canvasBlob, isPdf, openSource } from './lib/print/client';
 import { NEUTRAL_COLOR } from './lib/colorAdjust';
 import { DEFAULT_PLACEMENT } from './lib/artPlacement';
 import { Button } from './components/ui/button';
@@ -49,7 +52,7 @@ import { Tabs, TabsList, TabsTrigger } from './components/ui/tabs';
 import { ToggleGroup, ToggleGroupItem } from './components/ui/toggle-group';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from './components/ui/tooltip';
 
-type PanelId = 'product' | 'design' | 'scene' | 'export';
+type PanelId = 'product' | 'design' | 'scene' | 'export' | 'print';
 
 /** In the order people work: pick a product, put the design on it, set the scene, take it away. */
 const TABS: { id: PanelId; label: string; icon: LucideIcon }[] = [
@@ -57,7 +60,11 @@ const TABS: { id: PanelId; label: string; icon: LucideIcon }[] = [
   { id: 'design', label: 'Design', icon: PenTool },
   { id: 'scene', label: 'Scene', icon: ImageIcon },
   { id: 'export', label: 'Export', icon: Download },
+  { id: 'print', label: 'Print', icon: Printer },
 ];
+
+/** Longest side of a PDF page drawn for the mockup. */
+const ARTWORK_EDGE = 4096;
 
 const SHORTCUTS: [string, string][] = [
   ['Drag', 'Turn the product, or move it with the hand tool'],
@@ -114,6 +121,8 @@ export default function App() {
   const [panMode, setPanMode] = useState(false);
   const [isExporting, setIsExporting] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
+  const [printFile, setPrintFile] = useState<File | null>(null);
+  const [printSetup, setPrintSetup] = useState<PrintSetup>(DEFAULT_PRINT);
   const [dielineUrl, setDielineUrl] = useState<string | null>(null);
 
   const basePreset = useMemo(() => getPreset(doc.presetId), [doc.presetId]);
@@ -159,15 +168,43 @@ export default function App() {
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
 
+  /** Another file starts at its own size. */
+  const choosePrintFile = useCallback((file: File | null) => {
+    setPrintFile(file);
+    setPrintSetup((s) => ({ ...s, width: null }));
+  }, []);
+  const printFileRef = useRef(printFile);
+  printFileRef.current = printFile;
+
   const setArtwork = useCallback(
-    (face: FaceKey, file: File | null) => {
-      if (file && !file.type.startsWith('image/')) {
-        setToast(`"${file.name}" is not an image file.`);
+    async (face: FaceKey, file: File | null) => {
+      if (!file) {
+        update({ artwork: { ...docRef.current.artwork, [face]: null } });
         return;
       }
-      update({ artwork: { ...docRef.current.artwork, [face]: file ? makeUrl(file) : null } });
+      let image: Blob = file;
+      if (isPdf(file)) {
+        try {
+          const source = await openSource(file);
+          try {
+            image = await canvasBlob(await source.draw(0, { edge: ARTWORK_EDGE }, 'rgba(0,0,0,0)'));
+            if (source.pages.length > 1) setToast(`Showing page 1 of ${source.pages.length}.`);
+          } finally {
+            source.close();
+          }
+        } catch (err) {
+          setToast(err instanceof Error ? err.message : `"${file.name}" could not be opened.`);
+          return;
+        }
+      } else if (!file.type.startsWith('image/')) {
+        setToast(`"${file.name}" is not a PDF or image.`);
+        return;
+      }
+      update({ artwork: { ...docRef.current.artwork, [face]: makeUrl(image) } });
+      // The uploaded design is also what goes to the printer; single faces only when there is nothing yet.
+      if (face === 'dieline' || face === 'front' || !printFileRef.current) choosePrintFile(file);
     },
-    [update, makeUrl],
+    [update, makeUrl, choosePrintFile],
   );
 
   /* ---------------- Export ---------------- */
@@ -223,6 +260,10 @@ export default function App() {
     [preset],
   );
   const downloadDieline = useCallback(() => downloadBlob(dielineBlob(), `${preset.id}-dieline.svg`), [dielineBlob, preset.id]);
+  const template = useMemo(() => {
+    const { width, height } = buildDieline(preset);
+    return { width, height };
+  }, [preset]);
   const toggleOpen = useCallback(
     () => update({ open: doc.open > 0.5 ? 0 : 1 }, 'open'),
     [doc.open, update],
@@ -239,7 +280,7 @@ export default function App() {
   const saveCurrentProject = useCallback(async (name: string) => {
     const thumbnail = viewportRef.current?.capturePNG(320) ?? '';
     const { backdrop, propMoves, bgColor, transparentBg } = settingsRef.current;
-    await saveProject(await toStoredProject(docRef.current, name, thumbnail, { backdrop, propMoves, bgColor, transparentBg }));
+    await saveProject(await toStoredProject(docRef.current, name, thumbnail, { backdrop, propMoves, bgColor, transparentBg }, printFileRef.current));
     setToast(`Saved "${name}".`);
   }, []);
 
@@ -252,11 +293,12 @@ export default function App() {
       });
       const next: EditorDoc = { ...project.doc, artwork };
       replace(next);
+      choosePrintFile(project.printFile ?? null);
       if (project.scene) setSettings((s) => ({ ...s, ...project.scene }));
       setDialog(null);
       setToast(`Opened "${project.name}".`);
     },
-    [replace, makeUrl],
+    [replace, makeUrl, choosePrintFile],
   );
 
   /* ---------------- Layout ---------------- */
@@ -318,6 +360,22 @@ export default function App() {
           canOpen={openable}
           videoBackground={videoBackground}
           onRecord={recordVideo}
+        />
+      );
+      break;
+    case 'print':
+      panelContent = (
+        <PrintPanel
+          file={printFile}
+          onFile={choosePrintFile}
+          setup={printSetup}
+          onSetup={(patch) => setPrintSetup((s) => ({ ...s, ...patch }))}
+          color={doc.color ?? NEUTRAL_COLOR}
+          template={template}
+          onShowOnMockup={(file) =>
+            void setArtwork(preset.category === 'box' || preset.category === 'set' ? 'dieline' : 'front', file)
+          }
+          onSave={downloadBlob}
         />
       );
       break;

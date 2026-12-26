@@ -3,9 +3,8 @@
  * mapped onto the model, so every view, export and video shows the same result.
  *
  * The CMYK controls work on ink amounts: they convert each pixel to cyan/magenta/yellow/black,
- * shift the ink, and convert back. "CMYK preview" adds a simple print model (dot gain, and a total
- * ink limit) to show how the design will look on press. This is an approximation, not an ICC
- * profile, so use a proof from your printer for final colour.
+ * shift the ink, and convert back. "CMYK preview" is not part of these functions: it uses the press
+ * profile tables in print/ink.ts, the same ones that make the CMYK file.
  */
 export interface ColorAdjust {
   /** Ink amount shifts, -100..100 (percent of the ink range). */
@@ -46,11 +45,6 @@ export function isNeutral(a: ColorAdjust): boolean {
   );
 }
 
-/** Ink above this total (out of 4 channels) is pulled back, like a press ink limit. */
-const INK_LIMIT = 3.0;
-/** Dot gain: midtone dots print a little darker than they are specified. */
-const DOT_GAIN = 0.12;
-
 const clamp01 = (v: number) => (v < 0 ? 0 : v > 1 ? 1 : v);
 
 /** Changes RGB (0..1) in place by the adjustment. Returns the new [r, g, b]. */
@@ -74,7 +68,7 @@ export function adjustRgb(r: number, g: number, b: number, a: ColorAdjust): [num
   b = clamp01(b);
 
   const inkChanged = a.cyan !== 0 || a.magenta !== 0 || a.yellow !== 0 || a.black !== 0;
-  if (!inkChanged && !a.cmykPreview) return [r, g, b];
+  if (!inkChanged) return [r, g, b];
 
   // RGB -> CMYK (black generation: K is the darkest channel).
   const k0 = 1 - Math.max(r, g, b);
@@ -88,22 +82,6 @@ export function adjustRgb(r: number, g: number, b: number, a: ColorAdjust): [num
   m = clamp01(m + a.magenta / 100);
   y = clamp01(y + a.yellow / 100);
   k = clamp01(k + a.black / 100);
-
-  if (a.cmykPreview) {
-    const gain = (x: number) => clamp01(x + DOT_GAIN * x * (1 - x) * 2);
-    c = gain(c);
-    m = gain(m);
-    y = gain(y);
-    k = gain(k);
-    const total = c + m + y + k;
-    if (total > INK_LIMIT) {
-      const scale = INK_LIMIT / total;
-      c *= scale;
-      m *= scale;
-      y *= scale;
-      k *= scale;
-    }
-  }
 
   // CMYK -> RGB.
   return [(1 - c) * (1 - k), (1 - m) * (1 - k), (1 - y) * (1 - k)];

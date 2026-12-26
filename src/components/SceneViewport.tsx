@@ -21,6 +21,7 @@ import SceneBackdrop from './SceneBackdrop';
 import { KEY_LIGHT } from '../lib/light';
 import type { BuiltSet } from '../lib/setBuilder';
 import { getBackdrop } from '../lib/backdrops';
+import SmoothMotion, { screenRatio } from './SmoothMotion';
 import StudioEnvironment from './StudioEnvironment';
 import { getLayout, placeInstances, type LayoutId } from '../constants/layouts';
 import { canOpen, type ArtworkMap, type FinishId, type PackagingPreset } from '../constants/presets';
@@ -263,7 +264,14 @@ function SceneContent({
     rootRef.current?.traverse((o) => {
       const mesh = o as THREE.Mesh;
       if (!mesh.isMesh) return;
-      const solid = [mesh.material].flat().every((m) => !m.transparent);
+      const materials = [mesh.material].flat();
+      const solid = materials.every((m) => !m.transparent);
+      // A little noise hides the steps between neighbouring tones on large plain surfaces.
+      for (const m of materials) {
+        if (m.dithering) continue;
+        m.dithering = true;
+        m.needsUpdate = true;
+      }
       mesh.castShadow = solid;
       mesh.receiveShadow = solid;
     });
@@ -414,6 +422,7 @@ const SceneViewport = forwardRef<SceneViewportHandle, SceneViewportProps>(functi
   const [built, setBuilt] = useState<BuiltSet | null>(null);
   const openRef = useRef(open);
   const animationRef = useRef<Animation | null>(null);
+  const ratioRef = useRef(screenRatio());
   const floorShadows = useRef(new Set<FloorShadowHandle>());
   const onShadow = useCallback((handle: FloorShadowHandle) => {
     floorShadows.current.add(handle);
@@ -557,7 +566,7 @@ const SceneViewport = forwardRef<SceneViewportHandle, SceneViewportProps>(functi
 
   return (
     <Canvas
-      dpr={[1, 2]}
+      dpr={ratioRef.current}
       shadows="variance"
       camera={{ fov: FOV, near: 0.01, far: 300, position: initial.position.toArray() }}
       // Neutral tone mapping keeps artwork colors true; the default filmic curve shifts and washes them out.
@@ -568,6 +577,7 @@ const SceneViewport = forwardRef<SceneViewportHandle, SceneViewportProps>(functi
       className="h-full w-full touch-none"
     >
       <StateBridge stateRef={stateRef} />
+      <SmoothMotion openRef={openRef} ratioRef={ratioRef} recording={() => animationRef.current !== null} />
       <ViewOffset offsetPx={viewOffsetPx} />
 
       <StudioLights bounds={bounds} intensity={intensity} shadows={settings.shadows} lightTurn={lightTurn} floor={built?.floorColor ?? null} />

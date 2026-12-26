@@ -1,4 +1,5 @@
 import type { Unit } from '../constants/presets';
+import type { Paper } from '../lib/print/ink';
 
 /** Lighting moods: 'softbox' is the built-in photo studio, the rest are drei environment presets. */
 export type EnvironmentPreset = 'softbox' | 'city' | 'studio' | 'apartment' | 'lobby' | 'sunset' | 'warehouse' | 'dawn';
@@ -48,4 +49,28 @@ export const DEFAULT_SETTINGS: ViewSettings = {
   exportEdge: 3840,
   exportFormat: 'png',
   unit: 'mm',
+};
+
+/** How the CMYK file for the printer is made. */
+export interface PrintSetup {
+  paper: Paper;
+  /** Page width in mm; null keeps the file's own size. */
+  width: number | null;
+  /** Bleed that is already part of the design, in mm. */
+  bleed: number;
+  cropMarks: boolean;
+  blackOnly: boolean;
+  flatten: boolean;
+  /** Print the colour corrections made on the mockup too. */
+  useCorrections: boolean;
+}
+
+export const DEFAULT_PRINT: PrintSetup = {
+  paper: 'coated',
+  width: null,
+  bleed: 0,
+  cropMarks: false,
+  blackOnly: true,
+  flatten: false,
+  useCorrections: true,
 };
