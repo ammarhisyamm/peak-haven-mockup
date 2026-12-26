@@ -27,6 +27,8 @@ import ProductPanel from './components/panels/ProductPanel';
 import DesignPanel from './components/panels/DesignPanel';
 import ScenePanel from './components/panels/ScenePanel';
 import ExportPanel, { exportSizeLabel } from './components/panels/ExportPanel';
+import LabelCanvas from './components/LabelCanvas';
+import LabelPanel, { labelThumbnail } from './components/panels/LabelPanel';
 import PrintPanel from './components/panels/PrintPanel';
 import ProjectList from './components/panels/ProjectList';
 import type { VideoResult } from './components/panels/VideoRecorder';
@@ -38,7 +40,9 @@ import {
   type FaceKey,
 } from './constants/presets';
 import { buildDieline, dielineSvg } from './lib/dieline';
-import { saveProject, toStoredProject, type StoredProject } from './lib/projects';
+import { frontTurn, labelFace, type LabelDesign } from './lib/label/model';
+import { labelPdf, useLabelPicture } from './lib/label/render';
+import { DRAFT_ID, saveLabel, saveProject, toStoredProject, type StoredProject } from './lib/projects';
 import { useEditor, type EditorDoc } from './state/editor';
 import { DEFAULT_PRINT, DEFAULT_SETTINGS, type PrintSetup, type ViewSettings } from './state/settings';
 import { canvasBlob, isPdf, openSource } from './lib/print/client';
@@ -123,6 +127,10 @@ export default function App() {
   const [toast, setToast] = useState<string | null>(null);
   const [printFile, setPrintFile] = useState<File | null>(null);
   const [printSetup, setPrintSetup] = useState<PrintSetup>(DEFAULT_PRINT);
+  /** The label editor is open. */
+  const [designing, setDesigning] = useState(false);
+  const [layer, setLayer] = useState<string | null>(null);
+  const textRef = useRef<HTMLTextAreaElement>(null);
   const [dielineUrl, setDielineUrl] = useState<string | null>(null);
 
   const basePreset = useMemo(() => getPreset(doc.presetId), [doc.presetId]);
@@ -165,6 +173,8 @@ export default function App() {
 
   const docRef = useRef(doc);
   docRef.current = doc;
+  const presetRef = useRef(preset);
+  presetRef.current = preset;
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
 
@@ -176,10 +186,60 @@ export default function App() {
   const printFileRef = useRef(printFile);
   printFileRef.current = printFile;
 
+  /* ---------------- Label made in the app ---------------- */
+
+  const label = doc.label ?? null;
+  const labelUrl = useLabelPicture(label);
+  const face = labelFace(preset);
+  const artwork = useMemo(() => (label ? { ...doc.artwork, [face]: labelUrl } : doc.artwork), [label, doc.artwork, face, labelUrl]);
+  const changeLabel = useCallback(
+    (next: LabelDesign, key?: string) => {
+      // A new label on a bottle starts with its text turned to the front instead of the middle of the wrap.
+      const starts = !docRef.current.label && (presetRef.current.category === 'bottle' || presetRef.current.category === 'set');
+      update({ label: next, ...(starts ? { labelShift: frontTurn(next), placement: DEFAULT_PLACEMENT } : {}) }, key);
+    },
+    [update],
+  );
+
+  // Kept while working, so a closed tab does not lose the design.
+  useEffect(() => {
+    if (!label?.items.length) return;
+    const id = setTimeout(() => {
+      labelThumbnail(label)
+        .then((thumbnail) => saveLabel({ id: DRAFT_ID, name: 'Last design', updatedAt: Date.now(), thumbnail, design: label }))
+        .catch(() => {});
+    }, 1200);
+    return () => clearTimeout(id);
+  }, [label]);
+
+  // The print file follows the label, but is only made when someone goes to print.
+  const printedLabel = useRef<LabelDesign | null>(null);
+  useEffect(() => {
+    if (panel !== 'print' || !label || printedLabel.current === label) return;
+    let live = true;
+    labelPdf(label).then(
+      (file) => {
+        if (!live) return;
+        printedLabel.current = label;
+        choosePrintFile(file);
+        setPrintSetup((s) => ({ ...s, bleed: label.bleed }));
+      },
+      (err: unknown) => {
+        console.error(err);
+        if (live) setToast('The print file could not be made. Check your connection and try again.');
+      },
+    );
+    return () => {
+      live = false;
+    };
+  }, [panel, label, choosePrintFile]);
+
   const setArtwork = useCallback(
     async (face: FaceKey, file: File | null) => {
+      // An upload, or clearing, on the side of a designed label takes that label's place.
+      const dropLabel = docRef.current.label && (face === labelFace(presetRef.current) || face === 'dieline') ? { label: null } : {};
       if (!file) {
-        update({ artwork: { ...docRef.current.artwork, [face]: null } });
+        update({ artwork: { ...docRef.current.artwork, [face]: null }, ...dropLabel });
         return;
       }
       let image: Blob = file;
@@ -200,7 +260,7 @@ export default function App() {
         setToast(`"${file.name}" is not a PDF or image.`);
         return;
       }
-      update({ artwork: { ...docRef.current.artwork, [face]: makeUrl(image) } });
+      update({ artwork: { ...docRef.current.artwork, [face]: makeUrl(image) }, ...dropLabel });
       // The uploaded design is also what goes to the printer; single faces only when there is nothing yet.
       if (face === 'dieline' || face === 'front' || !printFileRef.current) choosePrintFile(file);
     },
@@ -293,6 +353,7 @@ export default function App() {
       });
       const next: EditorDoc = { ...project.doc, artwork };
       replace(next);
+      setLayer(null);
       choosePrintFile(project.printFile ?? null);
       if (project.scene) setSettings((s) => ({ ...s, ...project.scene }));
       setDialog(null);
@@ -304,6 +365,9 @@ export default function App() {
   /* ---------------- Layout ---------------- */
 
   const panelOpen = panel !== null;
+  const canvasOpen = designing && panel === 'design' && label !== null;
+  // A wide label sits under the product, a tall one beside it.
+  const beside = label !== null && label.width / label.height < 1.25;
 
   let panelContent: ReactNode = null;
   switch (panel) {
@@ -325,10 +389,23 @@ export default function App() {
       );
       break;
     case 'design':
-      panelContent = (
+      panelContent = designing ? (
+        <LabelPanel
+          preset={preset}
+          design={label}
+          onChange={changeLabel}
+          selected={layer}
+          onSelect={setLayer}
+          textRef={textRef}
+          onClose={() => setDesigning(false)}
+          onPrint={() => setPanel('print')}
+          onSave={downloadBlob}
+          onMessage={setToast}
+        />
+      ) : (
         <DesignPanel
           preset={preset}
-          artwork={doc.artwork}
+          artwork={artwork}
           finish={doc.finish}
           baseColor={doc.baseColor}
           onUpload={setArtwork}
@@ -342,6 +419,8 @@ export default function App() {
           onColor={(color) => update({ color }, 'color')}
           placement={doc.placement ?? DEFAULT_PLACEMENT}
           onPlacement={(placement) => update({ placement }, 'placement')}
+          designed={!!label}
+          onDesign={() => setDesigning(true)}
         />
       );
       break;
@@ -372,8 +451,11 @@ export default function App() {
           onSetup={(patch) => setPrintSetup((s) => ({ ...s, ...patch }))}
           color={doc.color ?? NEUTRAL_COLOR}
           template={template}
-          onShowOnMockup={(file) =>
-            void setArtwork(preset.category === 'box' || preset.category === 'set' ? 'dieline' : 'front', file)
+          onShowOnMockup={
+            // A label made here is on the mockup already.
+            label && printedLabel.current === label
+              ? undefined
+              : (file) => void setArtwork(preset.category === 'box' || preset.category === 'set' ? 'dieline' : 'front', file)
           }
           onSave={downloadBlob}
         />
@@ -439,6 +521,7 @@ export default function App() {
         </header>
 
         <div className="flex min-h-0 flex-1 flex-col md:flex-row">
+          <div className={`flex min-h-[50vh] min-w-0 flex-1 md:min-h-0 ${beside ? 'flex-row' : 'flex-col'}`}>
           {/* Stage */}
           <main
             onDoubleClick={(e) => {
@@ -446,7 +529,7 @@ export default function App() {
               if (!openable || (e.target as HTMLElement).closest('button, input, [role=slider]')) return;
               toggleOpen();
             }}
-            className="relative min-h-[50vh] flex-1 overflow-hidden bg-[radial-gradient(ellipse_at_50%_40%,var(--stage-a)_0%,var(--stage-b)_55%,var(--stage-c)_100%)]"
+            className="relative min-h-0 min-w-0 flex-1 overflow-hidden bg-[radial-gradient(ellipse_at_50%_40%,var(--stage-a)_0%,var(--stage-b)_55%,var(--stage-c)_100%)]"
             style={settings.transparentBg ? undefined : { background: settings.bgColor }}
           >
             {/* Subtle dot grid so the stage reads as a canvas. */}
@@ -457,7 +540,7 @@ export default function App() {
               <SceneViewport
                 ref={viewportRef}
                 preset={preset}
-                artwork={doc.artwork}
+                artwork={artwork}
                 finish={doc.finish}
                 baseColor={doc.baseColor}
                 layoutId={doc.layoutId}
@@ -499,7 +582,7 @@ export default function App() {
             </div>
 
             {/* Views + lid, bottom */}
-            <div className="absolute inset-x-0 bottom-4 z-10 flex justify-center px-3">
+            <div className={`absolute inset-x-0 bottom-4 z-10 justify-center px-3 ${canvasOpen ? 'hidden md:flex' : 'flex'}`}>
               <div className="flex max-w-full items-center gap-1 overflow-x-auto rounded-xl border border-border bg-card/90 p-1 shadow-xs backdrop-blur-sm">
                 {VIEWS.map((v) => (
                   <Button
@@ -542,6 +625,21 @@ export default function App() {
               </div>
             </div>
           </main>
+          {canvasOpen && (
+            <div className={`flex min-h-0 min-w-0 flex-1 border-border ${beside ? 'border-l' : 'border-t'}`}>
+              <LabelCanvas
+                design={label}
+                onChange={changeLabel}
+                selected={layer}
+                onSelect={setLayer}
+                onEditText={() => {
+                  textRef.current?.focus();
+                  textRef.current?.select();
+                }}
+              />
+            </div>
+          )}
+          </div>
 
           {/* Inspector, right */}
           {panelOpen ? (

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { ChevronDown, ChevronRight, Download, Ruler } from 'lucide-react';
+import { ChevronDown, ChevronRight, Download, PenLine, Ruler } from 'lucide-react';
 import {
   FACE_LABELS,
   FINISHES,
@@ -17,6 +17,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '.
 import ColorControls from './ColorControls';
 import { isNeutral, type ColorAdjust } from '../../lib/colorAdjust';
 import { buildDieline } from '../../lib/dieline';
+import { labelFace } from '../../lib/label/model';
 import { DEFAULT_PLACEMENT, isDefaultPlacement, isDielineShaped, type Placement } from '../../lib/artPlacement';
 
 const HEX_COLOR = /^#[0-9a-f]{6}$/i;
@@ -75,6 +76,8 @@ export default function DesignPanel({
   onColor,
   placement,
   onPlacement,
+  designed,
+  onDesign,
 }: {
   preset: PackagingPreset;
   artwork: ArtworkMap;
@@ -91,13 +94,16 @@ export default function DesignPanel({
   onColor: (next: ColorAdjust) => void;
   placement: Placement;
   onPlacement: (next: Placement) => void;
+  /** The artwork on show was made in the label editor. */
+  designed: boolean;
+  onDesign: () => void;
 }) {
   const [facesOpen, setFacesOpen] = useState(false);
   const [hexDraft, setHexDraft] = useState<string | null>(null);
   const hasArtwork = Object.values(artwork).some(Boolean);
   const multiFace = preset.category === 'box' || preset.category === 'set';
   // Boxes take a full dieline; bottles and stickers take the label artwork directly.
-  const mainFace: FaceKey = multiFace ? 'dieline' : 'front';
+  const mainFace: FaceKey = designed ? labelFace(preset) : multiFace ? 'dieline' : 'front';
   const fixedColor = FINISHES[finish].baseColor;
   const dielineAspect = useMemo(() => {
     const { width, height } = buildDieline(preset);
@@ -124,6 +130,10 @@ export default function DesignPanel({
           onFile={(f) => onUpload(mainFace, f)}
           onClear={() => onUpload(mainFace, null)}
         />
+        <Button variant={designed ? 'default' : 'outline'} size="lg" className="mt-3 h-11 w-full rounded-xl" onClick={onDesign}>
+          <PenLine data-icon="inline-start" />
+          {designed ? 'Edit this design' : 'Design it here'}
+        </Button>
         {preset.category === 'object' && (
           <ul className="mt-4 space-y-2">
             <FaceUploadRow face="back" label="Back design" url={artwork.back} onChange={onUpload} />

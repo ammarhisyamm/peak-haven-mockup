@@ -9,6 +9,7 @@ import {
 } from '../constants/presets';
 import type { LayoutId } from '../constants/layouts';
 import { DEFAULT_PLACEMENT, type Placement } from '../lib/artPlacement';
+import type { LabelDesign } from '../lib/label/model';
 import { NEUTRAL_COLOR, type ColorAdjust } from '../lib/colorAdjust';
 
 /** Everything that defines a mockup design. Changes to it are undoable. */
@@ -27,6 +28,8 @@ export interface EditorDoc {
   color?: ColorAdjust;
   /** How the artwork sits on the printed surface. Optional so older projects still open. */
   placement?: Placement;
+  /** A label designed in the app. While it is there, it takes the place of the uploaded artwork. */
+  label?: LabelDesign | null;
 }
 
 export const INITIAL_DOC: EditorDoc = {

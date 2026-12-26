@@ -1,6 +1,7 @@
 import type { EditorDoc } from '../state/editor';
 import type { FaceKey } from '../constants/presets';
 import type { ViewSettings } from '../state/settings';
+import type { LabelDesign } from './label/model';
 
 /** The background a project was saved with. */
 type StoredScene = Pick<ViewSettings, 'backdrop' | 'propMoves' | 'bgColor' | 'transparentBg'>;
@@ -23,23 +24,39 @@ export interface StoredProject {
   printFile?: File;
 }
 
+/** A label design kept as a starting point for other products. */
+export interface StoredLabel {
+  id: string;
+  name: string;
+  updatedAt: number;
+  thumbnail: string;
+  design: LabelDesign;
+}
+
 const DB_NAME = 'peak-haven-mockups';
-const STORE = 'projects';
+type Store = 'projects' | 'labels';
+/** The design being worked on, kept in case the page closes. */
+export const DRAFT_ID = 'draft';
 
 function openDb(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
-    const req = indexedDB.open(DB_NAME, 1);
-    req.onupgradeneeded = () => req.result.createObjectStore(STORE, { keyPath: 'id' });
+    const req = indexedDB.open(DB_NAME, 2);
+    req.onupgradeneeded = () => {
+      const db = req.result;
+      for (const store of ['projects', 'labels'] satisfies Store[]) {
+        if (!db.objectStoreNames.contains(store)) db.createObjectStore(store, { keyPath: 'id' });
+      }
+    };
     req.onsuccess = () => resolve(req.result);
     req.onerror = () => reject(req.error);
   });
 }
 
-async function run<T>(mode: IDBTransactionMode, fn: (store: IDBObjectStore) => IDBRequest<T>): Promise<T> {
+async function run<T>(name: Store, mode: IDBTransactionMode, fn: (store: IDBObjectStore) => IDBRequest<T>): Promise<T> {
   const db = await openDb();
   try {
     return await new Promise<T>((resolve, reject) => {
-      const req = fn(db.transaction(STORE, mode).objectStore(STORE));
+      const req = fn(db.transaction(name, mode).objectStore(name));
       req.onsuccess = () => resolve(req.result);
       req.onerror = () => reject(req.error);
     });
@@ -49,16 +66,29 @@ async function run<T>(mode: IDBTransactionMode, fn: (store: IDBObjectStore) => I
 }
 
 export async function listProjects(): Promise<StoredProject[]> {
-  const all = await run<StoredProject[]>('readonly', (s) => s.getAll());
+  const all = await run<StoredProject[]>('projects', 'readonly', (s) => s.getAll());
   return all.sort((a, b) => b.updatedAt - a.updatedAt);
 }
 
 export function saveProject(project: StoredProject): Promise<IDBValidKey> {
-  return run('readwrite', (s) => s.put(project));
+  return run('projects', 'readwrite', (s) => s.put(project));
 }
 
 export function deleteProject(id: string): Promise<undefined> {
-  return run('readwrite', (s) => s.delete(id));
+  return run('projects', 'readwrite', (s) => s.delete(id));
+}
+
+export async function listLabels(): Promise<StoredLabel[]> {
+  const all = await run<StoredLabel[]>('labels', 'readonly', (s) => s.getAll());
+  return all.sort((a, b) => b.updatedAt - a.updatedAt);
+}
+
+export function saveLabel(label: StoredLabel): Promise<IDBValidKey> {
+  return run('labels', 'readwrite', (s) => s.put(label));
+}
+
+export function deleteLabel(id: string): Promise<undefined> {
+  return run('labels', 'readwrite', (s) => s.delete(id));
 }
 
 /** Snapshots the editor document, fetching each artwork object URL into a Blob. */

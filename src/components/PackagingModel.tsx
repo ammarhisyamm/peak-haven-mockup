@@ -134,6 +134,7 @@ function useArtworkTextures(artwork: ArtworkMap, faces: FaceKey[]): TextureMap {
   const cacheRef = useRef(new Map<string, THREE.Texture>());
   const pendingDisposeRef = useRef<THREE.Texture[]>([]);
   const [textures, setTextures] = useState<TextureMap>({});
+  const shownRef = useRef<TextureMap>({});
 
   const facesKey = faces.join(',');
 
@@ -146,21 +147,23 @@ function useArtworkTextures(artwork: ArtworkMap, faces: FaceKey[]): TextureMap {
       if (url) wanted.add(url);
     }
 
-    // Retire textures whose artwork was removed or replaced.
-    for (const [url, tex] of cache) {
-      if (!wanted.has(url)) {
-        pendingDisposeRef.current.push(tex);
-        cache.delete(url);
-      }
-    }
-
     const commit = () => {
       if (cancelled) return;
       const next: TextureMap = {};
       for (const face of faces) {
         const url = artwork[face];
-        const tex = url ? cache.get(url) : undefined;
+        // Replaced artwork stays up until the new one has loaded, so the product never goes blank.
+        const tex = url ? (cache.get(url) ?? shownRef.current[face]) : undefined;
         if (tex) next[face] = tex;
+      }
+      shownRef.current = next;
+      // Retire textures whose artwork was removed or replaced.
+      const inUse = new Set(Object.values(next));
+      for (const [url, tex] of cache) {
+        if (!wanted.has(url) && !inUse.has(tex)) {
+          pendingDisposeRef.current.push(tex);
+          cache.delete(url);
+        }
       }
       setTextures(next);
     };

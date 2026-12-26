@@ -125,7 +125,7 @@ export default function PrintPanel({
   color: ColorAdjust;
   /** Size of the product's own design template, in mm. */
   template: { width: number; height: number };
-  onShowOnMockup: (file: File) => void;
+  onShowOnMockup?: (file: File) => void;
   onSave: (blob: Blob, filename: string) => void;
 }) {
   const inputRef = useRef<HTMLInputElement>(null);
@@ -243,7 +243,7 @@ export default function PrintPanel({
                 <Button size="sm" variant="outline" onClick={() => inputRef.current?.click()}>
                   Replace
                 </Button>
-                {source && (
+                {source && onShowOnMockup && (
                   <Button size="sm" variant="outline" onClick={() => onShowOnMockup(file)}>
                     Show on mockup
                   </Button>

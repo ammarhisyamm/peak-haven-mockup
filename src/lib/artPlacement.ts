@@ -235,12 +235,18 @@ export function hasAlpha(texture: THREE.Texture | null | undefined): boolean {
   return !!src && imageTraits(texture, src).alpha;
 }
 
+/** Real width / height of the UV square on printed geometry. */
+export function uvAspect(parts: { geometry: THREE.BufferGeometry }[]): number | null {
+  const size = uvSize(parts);
+  return size && size.width / size.height;
+}
+
 /**
- * Real width / height of the UV square on printed geometry, from how far a step in u and v moves on the
- * surface (area-weighted median over all triangles).
+ * Real width and height of the UV square on printed geometry, from how far a step in u and v moves on
+ * the surface. Takes the triangle in the middle when they are sorted by shape and weighted by area.
  */
-export function uvAspect(parts: { geometry: THREE.BufferGeometry; group?: number }[]): number | null {
-  const samples: [number, number][] = [];
+export function uvSize(parts: { geometry: THREE.BufferGeometry }[]): { width: number; height: number } | null {
+  const samples: { ratio: number; area: number; width: number; height: number }[] = [];
   const p = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
   const e1 = new THREE.Vector3();
   const e2 = new THREE.Vector3();
@@ -262,13 +268,15 @@ export function uvAspect(parts: { geometry: THREE.BufferGeometry; group?: number
       e2.subVectors(p[2], p[0]);
       du.copy(e1).multiplyScalar((v2 - v0) / det).addScaledVector(e2, -(v1 - v0) / det);
       dv.copy(e2).multiplyScalar((u1 - u0) / det).addScaledVector(e1, -(u2 - u0) / det);
-      samples.push([du.length() / Math.max(dv.length(), 1e-9), e1.cross(e2).length()]);
+      const width = du.length();
+      const height = Math.max(dv.length(), 1e-9);
+      samples.push({ ratio: width / height, area: e1.cross(e2).length(), width, height });
     }
   }
   if (!samples.length) return null;
-  samples.sort((a, b) => a[0] - b[0]);
-  const half = samples.reduce((s, x) => s + x[1], 0) / 2;
+  samples.sort((a, b) => a.ratio - b.ratio);
+  const half = samples.reduce((s, x) => s + x.area, 0) / 2;
   let run = 0;
-  for (const [ratio, area] of samples) if ((run += area) >= half) return ratio;
-  return samples[samples.length - 1][0];
+  for (const s of samples) if ((run += s.area) >= half) return s;
+  return samples[samples.length - 1];
 }

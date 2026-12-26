@@ -19,7 +19,7 @@ import { applyCoat, makeGlass } from '../lib/materials';
 import { mergeGeometries, mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { lidGeometry, wallsGeometry } from '../lib/boxGeometry';
 import { facets, filmBase, filmSide, prism, revolve, roundCorners, sideProfile, softBox, tube } from '../lib/objectGeometry';
-import { textureAspect, uvAspect, type Placement, type SafeArea, type Surfaces } from '../lib/artPlacement';
+import { textureAspect, uvAspect, uvSize, type Placement, type SafeArea, type Surfaces } from '../lib/artPlacement';
 import { labelFit } from '../lib/shapes';
 import type { TextureMap } from './PackagingModel';
 import { GarmentModel, ModelBoundary, garmentModel } from './GarmentModel';
@@ -1503,6 +1503,19 @@ export function objectSurfaces(kind: ObjectKind, size: [number, number, number],
     ...(front !== null && { front: { aspect: front, safe, background, overlay: sticker || FRONT_OVERLAY.has(kind) } }),
     ...(back !== null && { back: { aspect: back, safe, background, overlay: BACK_OVERLAY.has(kind) } }),
   };
+}
+
+/** Width and height of the front print, in the units of `size`. Null for clothes, which take a print of any shape. */
+export function frontPrintSize(kind: ObjectKind, [w, h, d]: [number, number, number]): { width: number; height: number } | null {
+  if (garmentModel(kind)) return null;
+  const measure = (frontAspect: number | null) => {
+    const meshes = buildObject(kind, w, h, d, { frontAspect, backAspect: null });
+    const size = uvSize(meshes.filter((m) => m.mat === 'art'));
+    meshes.forEach((m) => m.geometry.dispose());
+    return size;
+  };
+  // Some products only get a label or a lit screen once there is a design; those are measured with a square one.
+  return measure(null) ?? measure(1);
 }
 
 interface ObjectMeshProps {
