@@ -49,7 +49,7 @@ const LOOKS: Record<LibraryGroup, string> = {
   Clothing: 'Studio grey',
   Devices: 'Lilac',
   'Print & labels': 'Mint',
-  'Signs & display': 'Sky',
+  'Signs & display': 'Royal',
 };
 
 /** Wall and table a product starts with. */

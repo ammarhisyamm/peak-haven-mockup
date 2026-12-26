@@ -116,7 +116,8 @@ class FlatMaterials {
     flat.side = from.side;
     flat.polygonOffset = from.polygonOffset;
     flat.polygonOffsetFactor = from.polygonOffsetFactor;
-    flat.polygonOffsetUnits = from.polygonOffsetUnits;
+    // The cut of the board ends right where the next panel starts: a clear step back keeps it from showing in the seam.
+    flat.polygonOffsetUnits = from.polygonOffset && from.polygonOffsetUnits > 0 ? 3000 : from.polygonOffsetUnits;
     return flat;
   }
 

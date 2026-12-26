@@ -265,8 +265,14 @@ function lathWalls(spec: LatheSpec, r: number, h: number): [number, number][][] 
 function buildLathe(kind: LatheKind, w: number, h: number, ctx: BuildContext): MeshDesc[] {
   const spec = LATHE_SPECS[kind];
   const r = w / 2;
+  // Real clear glass bends what it holds out to its very edge; the photo has no such lens, so there the contents are wider.
+  const clear = ctx.photo && spec.parts.some((p) => p.mat === 'glass' || p.mat === 'clear');
+  const swell = (p: LatheSpec['parts'][number]) => {
+    const most = Math.max(...p.pts.map(([x]) => x));
+    return clear && (p.mat === 'liquid' || p.mat === 'wax') && most > 0.85 ? 0.98 / most : 1;
+  };
   const out: MeshDesc[] = spec.parts.map((p) => ({
-    geometry: revolve(p.pts.map(([x, y]) => [x * r, y * h]), (p.round ?? PART_ROUND[p.mat] ?? 0.05) * r, p.ribs),
+    geometry: revolve(p.pts.map(([x, y]) => [x * r * swell(p), y * h]), (p.round ?? PART_ROUND[p.mat] ?? 0.05) * r, p.ribs),
     mat: p.mat,
     renderOrder: p.mat === 'liquid' || p.mat === 'wax' ? 1 : GLASS_MATS.has(p.mat) ? 2 : 0,
   }));
@@ -295,6 +301,7 @@ function buildLathe(kind: LatheKind, w: number, h: number, ctx: BuildContext): M
   }
 
   for (const extra of spec.extras ?? []) {
+    const first = out.length;
     switch (extra) {
       case 'mug-handle': {
         const g = tube(
@@ -386,6 +393,14 @@ function buildLathe(kind: LatheKind, w: number, h: number, ctx: BuildContext): M
       case 'wick': {
         out.push({ geometry: cyl(r * 0.02, r * 0.02, h * 0.08, 8), mat: 'dark', position: [0, h * 0.86, 0] });
         break;
+      }
+    }
+    if (ctx.photo && (extra === 'trigger' || extra === 'pump-head')) {
+      // Seen from straight ahead a spout is hard to read: in the photo it points to the side.
+      for (const part of out.slice(first)) {
+        if (part.position) part.geometry.translate(...part.position);
+        part.position = undefined;
+        part.geometry.rotateY(1.1);
       }
     }
   }
@@ -1269,11 +1284,11 @@ function buildComposite(kind: CompositeKind, w: number, h: number, d: number, ct
       const lidH = h * 0.18;
       const bodyH = h - lidH * 0.6;
       add(upright(roundedRectShape(w * 0.97, d * 0.97, w * 0.12), bodyH), 'clear', [0, 0, 0], undefined, 2);
-      add(upright(roundedRectShape(w * 0.9, d * 0.9, w * 0.1), bodyH * 0.62), 'interior', [0, 0.002, 0], undefined, 1);
+      add(upright(roundedRectShape(w * 0.94, d * 0.94, w * 0.11), bodyH * 0.72), 'interior', [0, 0.002, 0], undefined, 1);
       add(upright(roundedRectShape(w, d, w * 0.13), lidH), 'body', [0, h - lidH, 0]);
-      if (ctx.photo) add(artPlane(w * 0.8, bodyH * 0.78), 'band', [0, bodyH * 0.41, d * 0.485 + EPS / 2]);
+      if (ctx.photo) add(artPlane(w * 0.72, bodyH * 0.78), 'band', [0, bodyH * 0.41, d * 0.485 + EPS / 2]);
       if (ctx.frontAspect !== null) {
-        const [pw, ph] = fit(w * 0.8, bodyH * 0.78, ctx.frontAspect);
+        const [pw, ph] = fit(w * 0.72, bodyH * 0.78, ctx.frontAspect);
         add(artPlane(pw, ph), 'art', [0, bodyH * 0.41, d * 0.485 + EPS], undefined, 3);
       }
       break;

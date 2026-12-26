@@ -93,7 +93,10 @@ export function wallsGeometry(w: number, h: number, d: number, t: number, radius
     b.strip(slot, outer(0), outer(h));
     b.strip(slot === WALL_SLOTS.front ? WALL_SLOTS.insideFront : WALL_SLOTS.inside, wallRow(half - t, dist - t, ri, turn, 0, true), wallRow(half - t, dist - t, ri, turn, h, true));
     const rim = (row: ReturnType<typeof wallRow>) => row.map((v) => ({ ...v, n: up, u: (v.u * half * 2) / Math.max(t * 2.2, 1e-4) }));
-    b.strip(WALL_SLOTS.edge, rim(outer(h)), rim(wallRow(half - t, dist - t, ri, turn, h)));
+    // The print wraps a hair over the rim: a gap between wall and lid then shows print, not bare board.
+    const wrap = wallRow(half - t * 0.15, dist - t * 0.15, Math.max(r - t * 0.15, 0), turn, h);
+    b.strip(slot, outer(h), wrap.map((v) => ({ ...v, n: up })), 1, 1);
+    b.strip(WALL_SLOTS.edge, rim(wrap), rim(wallRow(half - t, dist - t, ri, turn, h)));
   }
   return b.build();
 }
@@ -117,7 +120,11 @@ export function lidGeometry(w: number, d: number, t: number): THREE.BufferGeomet
   }
   const down = new THREE.Vector3(0, -1, 0);
   const under = (z: number) => [-w / 2, w / 2].map((x) => ({ p: new THREE.Vector3(x, 0, z), n: down, u: x / w + 0.5 }));
-  b.strip(1, under(0), under(d));
+  // The print wraps a little under the creases, so the plain board never shows as a hairline above the walls.
+  const wrap = t * 0.2;
+  b.strip(0, under(d - wrap), under(d), wrap / d, 0);
+  b.strip(1, under(wrap), under(d - wrap));
+  b.strip(0, under(0), under(wrap), 1, 1 - wrap / d);
   for (const s of [1, -1]) {
     const n = new THREE.Vector3(s, 0, 0);
     const side = (y: number) => {
