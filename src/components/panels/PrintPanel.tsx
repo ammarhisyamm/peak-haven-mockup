@@ -95,7 +95,7 @@ function Preview({
   }, [drawn, proof, paper, blackOnly, adjustKey]);
 
   const { width, height } = source.pages[page];
-  if (failed) return <p className="text-xs text-destructive">This page could not be drawn.</p>;
+  if (failed) return <p className="text-[13px] text-destructive">This page could not be drawn.</p>;
   return (
     <canvas
       ref={ref}
@@ -220,7 +220,7 @@ export default function PrintPanel({
                 <>
                   <Preview source={source} page={Math.min(page, source.pages.length - 1)} proof={view === 'print'} paper={setup.paper} blackOnly={setup.blackOnly} adjust={adjust} />
                   {source.pages.length > 1 && (
-                    <div className="mt-2 flex items-center justify-center gap-2 text-xs tabular-nums text-muted-foreground">
+                    <div className="mt-2 flex items-center justify-center gap-2 text-[13px] tabular-nums text-muted-foreground">
                       <Button size="icon-sm" variant="ghost" aria-label="Previous page" disabled={page === 0} onClick={() => setPage(page - 1)}>
                         <ChevronLeft />
                       </Button>
@@ -232,11 +232,11 @@ export default function PrintPanel({
                   )}
                 </>
               ) : (
-                <div className="flex h-32 items-center justify-center text-xs">
+                <div className="flex h-32 items-center justify-center text-[13px]">
                   {openError ? <p className="text-destructive">{openError}</p> : <Loader2 className="size-5 animate-spin text-muted-foreground" aria-label="Opening file" />}
                 </div>
               )}
-              <p className="mt-3 truncate text-xs font-medium" title={file.name}>
+              <p className="mt-3 truncate text-[13px] font-medium" title={file.name}>
                 {file.name}
               </p>
               <div className="mt-2 flex justify-center gap-2">
@@ -256,7 +256,7 @@ export default function PrintPanel({
                 <Upload data-icon="inline-start" />
                 Choose a PDF
               </Button>
-              <p className="text-xs text-muted-foreground">
+              <p className="text-[13px] text-muted-foreground">
                 Export from Figma as PDF and drop it here. You get a CMYK PDF for the printer. PNG, JPG and SVG work too.
               </p>
             </div>
@@ -292,25 +292,25 @@ export default function PrintPanel({
           </>
         )}
         <div aria-live="polite">
-          {error && <p className="mt-3 text-xs text-destructive">{error}</p>}
+          {error && <p className="mt-3 text-[13px] text-destructive">{error}</p>}
           {result && <Result {...result} />}
         </div>
       </Section>
 
       <Section title="Print setup" summary={`${PAPERS[setup.paper].label}${setup.bleed ? `, ${setup.bleed} mm bleed` : ''}`}>
-        <p className="mb-1.5 text-xs text-muted-foreground">Paper</p>
+        <p className="mb-2 text-sm text-foreground/80">Paper</p>
         <Segmented
           value={setup.paper}
           options={(Object.keys(PAPERS) as Paper[]).map((id) => ({ value: id, label: PAPERS[id].label }))}
           onChange={(paper) => onSetup({ paper })}
         />
-        <p className="mt-1.5 text-[11px] text-muted-foreground">
+        <p className="mt-1.5 text-xs text-muted-foreground">
           {setup.paper === 'coated' ? 'Glossy or matte coated stock, FOGRA39 colours.' : 'Kraft, HVS and other uncoated stock, FOGRA47 colours.'}
         </p>
 
         {own && (
           <>
-            <label htmlFor="print-width" className="mb-1.5 mt-4 block text-xs text-muted-foreground">
+            <label htmlFor="print-width" className="mb-2 mt-4 block text-sm text-foreground/80">
               Page width in mm, bleed included
             </label>
             <div className="flex items-center gap-2">
@@ -331,7 +331,7 @@ export default function PrintPanel({
               )}
             </div>
             {fitsTemplate && (
-              <Button size="sm" variant="outline" className="mt-2 w-full" onClick={() => onSetup({ width: template.width })}>
+              <Button variant="outline" className="mt-2 h-auto min-h-10 w-full whitespace-normal py-2" onClick={() => onSetup({ width: template.width })}>
                 Use the product's template size, {mm(template.width)} × {mm(template.height)} mm
               </Button>
             )}
@@ -339,13 +339,13 @@ export default function PrintPanel({
         )}
 
         {dpi !== null && dpi < LOW_DPI && (
-          <p className="mt-2 flex gap-2 text-xs text-foreground/85">
+          <p className="mt-2 flex gap-2 text-[13px] text-foreground/85">
             <TriangleAlert className="mt-0.5 size-3.5 shrink-0 text-destructive" />
             Only {Math.round(dpi)} dpi at this size, so it can look soft. Export a PDF, or a larger image.
           </p>
         )}
 
-        <p className="mb-1.5 mt-4 text-xs text-muted-foreground">Bleed already in the design</p>
+        <p className="mb-2 mt-4 text-sm text-foreground/80">Bleed already in the design</p>
         <Segmented
           value={String(setup.bleed)}
           options={BLEEDS.map((b) => ({ value: String(b), label: b ? `${b} mm` : 'None' }))}
@@ -361,7 +361,7 @@ export default function PrintPanel({
             <Toggle label="Flatten to one image, 300 dpi" checked={setup.flatten} onChange={(flatten) => onSetup({ flatten })} />
           )}
         </div>
-        <p className="mt-2 text-[11px] text-muted-foreground">
+        <p className="mt-2 text-xs text-muted-foreground">
           Your file stays on this computer. For exact colour, ask the printer for a proof.
         </p>
       </Section>
@@ -385,13 +385,13 @@ function Result({ report, flattened, megabytes }: { report: PrintReport; flatten
         <CircleCheck className="size-4 text-primary" />
         {report.rgbLeft ? 'Downloaded' : 'Downloaded, all colours are CMYK'}
       </p>
-      <ul className="mt-1.5 space-y-1 text-xs text-muted-foreground">
+      <ul className="mt-1.5 space-y-1 text-[13px] text-muted-foreground">
         {facts.map((f) => (
           <li key={f}>{f}</li>
         ))}
       </ul>
       {warnings.map((w) => (
-        <p key={w} className="mt-2 flex gap-2 text-xs text-foreground/85">
+        <p key={w} className="mt-2 flex gap-2 text-[13px] text-foreground/85">
           <TriangleAlert className="mt-0.5 size-3.5 shrink-0 text-destructive" />
           {w}
         </p>

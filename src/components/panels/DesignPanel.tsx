@@ -11,10 +11,9 @@ import {
   type PackagingPreset,
 } from '../../constants/presets';
 import { Button } from '../ui/button';
-import { DropZone, FaceUploadRow, Field, Section } from '../ui/controls';
+import { DropZone, FaceUploadRow, Field, Section, Segmented, SliderRow } from '../ui/controls';
 import { Input } from '../ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui/select';
-import { Slider } from '../ui/slider';
 import ColorControls from './ColorControls';
 import { isNeutral, type ColorAdjust } from '../../lib/colorAdjust';
 import { buildDieline } from '../../lib/dieline';
@@ -22,10 +21,10 @@ import { DEFAULT_PLACEMENT, isDefaultPlacement, isDielineShaped, type Placement 
 
 const HEX_COLOR = /^#[0-9a-f]{6}$/i;
 
-const FITS: { id: Placement['fit']; label: string }[] = [
-  { id: 'auto', label: 'Auto' },
-  { id: 'whole', label: 'Whole' },
-  { id: 'fill', label: 'Fill' },
+const FITS: { value: Placement['fit']; label: string }[] = [
+  { value: 'auto', label: 'Auto' },
+  { value: 'whole', label: 'Whole' },
+  { value: 'fill', label: 'Fill' },
 ];
 
 const PLACE_SLIDERS: { key: 'size' | 'x' | 'y'; label: string; min: number; max: number }[] = [
@@ -34,9 +33,9 @@ const PLACE_SLIDERS: { key: 'size' | 'x' | 'y'; label: string; min: number; max:
   { key: 'y', label: 'Down / up', min: -50, max: 50 },
 ];
 
-const BOX_USES = [
-  { dieline: false, label: 'On every side' },
-  { dieline: true, label: 'Full dieline' },
+const BOX_USES: { value: 'sides' | 'dieline'; label: string }[] = [
+  { value: 'sides', label: 'On every side' },
+  { value: 'dieline', label: 'Full dieline' },
 ];
 
 /** Width / height of an uploaded image, or null while it loads. */
@@ -137,7 +136,7 @@ export default function DesignPanel({
               variant="outline"
               size="lg"
               onClick={() => setFacesOpen((v) => !v)}
-              className="mt-4 h-10 w-full justify-between rounded-xl px-3.5"
+              className="mt-4 h-11 w-full justify-between rounded-xl px-3.5"
             >
               Upload per face instead
               {facesOpen ? <ChevronDown /> : <ChevronRight />}
@@ -159,7 +158,7 @@ export default function DesignPanel({
           </>
         )}
         <div className="mt-3 rounded-xl bg-muted/60 p-3">
-          <p className="text-xs text-muted-foreground">Designing it in Illustrator or Figma? Start from the exact template.</p>
+          <p className="text-[13px] text-muted-foreground">Designing it in Illustrator or Figma? Start from the exact template.</p>
           <div className="mt-2 grid grid-cols-2 gap-2">
             <Button variant="outline" size="sm" onClick={onShowDieline}>
               <Ruler data-icon="inline-start" />
@@ -177,81 +176,41 @@ export default function DesignPanel({
         <Section title="Position" summary={isDefaultPlacement(placement) && labelShift === 0 ? 'Automatic' : 'Adjusted'}>
           <div className="space-y-2.5">
             {multiFace && artwork.dieline && (
-              <div className="grid grid-cols-2 gap-2">
-                {BOX_USES.map(({ dieline, label }) => (
-                  <Button
-                    key={label}
-                    size="sm"
-                    variant={asDieline === dieline ? 'default' : 'outline'}
-                    aria-pressed={asDieline === dieline}
-                    onClick={() => onPlacement({ ...placement, dieline })}
-                  >
-                    {label}
-                  </Button>
-                ))}
-              </div>
+              <Segmented
+                value={asDieline ? 'dieline' : 'sides'}
+                options={BOX_USES}
+                onChange={(use) => onPlacement({ ...placement, dieline: use === 'dieline' })}
+              />
             )}
-            <div className="grid grid-cols-3 gap-2">
-              {FITS.map(({ id, label }) => (
-                <Button
-                  key={id}
-                  size="sm"
-                  variant={placement.fit === id ? 'default' : 'outline'}
-                  aria-pressed={placement.fit === id}
-                  onClick={() => onPlacement({ ...placement, fit: id })}
-                >
-                  {label}
-                </Button>
-              ))}
-            </div>
+            <Segmented value={placement.fit} options={FITS} onChange={(fit) => onPlacement({ ...placement, fit })} />
+          </div>
+          <div className="mt-4 space-y-4">
             {PLACE_SLIDERS.map(({ key, label, min, max }) => (
-              <div key={key} className="flex items-center gap-3">
-                <span className="w-20 text-xs text-muted-foreground">{label}</span>
-                <Slider
-                  min={min}
-                  max={max}
-                  step={1}
-                  value={[Math.round(placement[key] * 100)]}
-                  onValueChange={([v]) => onPlacement({ ...placement, [key]: v / 100 })}
-                  aria-label={`Design ${label.toLowerCase()}`}
-                  className="flex-1"
-                />
-                <span className="w-10 text-right text-xs tabular-nums text-muted-foreground">
-                  {Math.round(placement[key] * 100)}%
-                </span>
-              </div>
+              <SliderRow
+                key={key}
+                label={label}
+                unit="%"
+                signed={key !== 'size'}
+                min={min}
+                max={max}
+                value={Math.round(placement[key] * 100)}
+                resetTo={DEFAULT_PLACEMENT[key] * 100}
+                onChange={(v) => onPlacement({ ...placement, [key]: v / 100 })}
+              />
             ))}
+            {(preset.category === 'bottle' || preset.category === 'set') && (
+              <SliderRow label="Turn around bottle" unit="°" signed min={-180} max={180} value={Math.round(labelShift)} resetTo={0} onChange={onLabelShift} />
+            )}
             <Button
-              size="sm"
               variant="outline"
+              className="w-full"
               disabled={isDefaultPlacement(placement)}
               onClick={() => onPlacement({ ...DEFAULT_PLACEMENT, dieline: placement.dieline })}
             >
-              Reset
+              Reset position
             </Button>
-            <p className="text-[11px] text-muted-foreground">The design always keeps its own proportions.</p>
+            <p className="text-[13px] text-muted-foreground">The design always keeps its own proportions.</p>
           </div>
-          {(preset.category === 'bottle' || preset.category === 'set') && (
-            <div className="mt-3">
-              <Field label="Label position" hint="Turn the artwork around the bottle to bring the front design into view.">
-                <div className="flex items-center gap-3 pt-1">
-                  <Slider
-                    min={-180}
-                    max={180}
-                    step={1}
-                    value={[labelShift]}
-                    onValueChange={([v]) => onLabelShift(v)}
-                    aria-label="Label position"
-                    className="flex-1"
-                  />
-                  <span className="w-12 text-right text-xs tabular-nums text-muted-foreground">{Math.round(labelShift)}°</span>
-                  <Button size="sm" variant="outline" disabled={labelShift === 0} onClick={() => onLabelShift(0)}>
-                    Center
-                  </Button>
-                </div>
-              </Field>
-            </div>
-          )}
         </Section>
       )}
 
@@ -261,7 +220,7 @@ export default function DesignPanel({
             <Select value={finish} onValueChange={(v) => onFinish(v as FinishId)}>
               <SelectTrigger
                 aria-label="Finish"
-                className="-ml-2.5 h-8 w-[calc(100%+1.25rem)] border-0 bg-transparent! text-base shadow-none"
+                className="-ml-2.5 h-10! w-[calc(100%+1.25rem)] border-0 bg-transparent! text-base shadow-none"
               >
                 <SelectValue />
               </SelectTrigger>
@@ -285,7 +244,7 @@ export default function DesignPanel({
                 value={fixedColor ?? baseColor}
                 disabled={!!fixedColor}
                 onChange={(e) => onBaseColor(e.target.value)}
-                className="h-8 w-10 cursor-pointer rounded-md border border-input bg-background p-0.5 disabled:cursor-not-allowed"
+                className="size-11 cursor-pointer rounded-xl border border-input bg-background p-0.5 disabled:cursor-not-allowed"
                 aria-label="Base color"
               />
               <Input
@@ -299,7 +258,7 @@ export default function DesignPanel({
                   if (HEX_COLOR.test(e.target.value)) onBaseColor(e.target.value.toLowerCase());
                 }}
                 onBlur={() => setHexDraft(null)}
-                className="w-24 font-mono uppercase"
+                className="h-11 flex-1 font-mono uppercase"
               />
             </div>
           </Field>

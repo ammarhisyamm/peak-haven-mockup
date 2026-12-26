@@ -46,7 +46,7 @@ export default function ScenePanel({
                 >
                   <LayoutThumb layout={layout} />
                 </span>
-                <span className="mt-1 block text-[11px] leading-tight text-foreground/80">{layout.name}</span>
+                <span className="mt-1 block text-xs leading-tight text-foreground/80">{layout.name}</span>
               </button>
             );
           })}
@@ -55,7 +55,7 @@ export default function ScenePanel({
 
       <Section title="Light & shadow" summary={light}>
         <Select value={settings.environment} onValueChange={(v) => onChange({ environment: v as ViewSettings['environment'] })}>
-          <SelectTrigger aria-label="Lighting" className="h-9 w-full bg-card">
+          <SelectTrigger aria-label="Lighting" className="mb-4 w-full bg-card text-[15px]">
             <SelectValue />
           </SelectTrigger>
           <SelectContent position="popper">
@@ -73,7 +73,9 @@ export default function ScenePanel({
           max={2}
           onChange={(lightIntensity) => onChange({ lightIntensity })}
         />
-        <Toggle label="Ground shadow" checked={settings.shadows} onChange={(shadows) => onChange({ shadows })} />
+        <div className="my-2">
+          <Toggle label="Ground shadow" checked={settings.shadows} onChange={(shadows) => onChange({ shadows })} />
+        </div>
         {settings.shadows && (
           <RangeField
             label="Shadow strength"

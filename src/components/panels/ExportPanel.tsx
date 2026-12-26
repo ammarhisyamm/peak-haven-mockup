@@ -35,7 +35,7 @@ export default function ExportPanel({
   return (
     <div>
       <Section title="Image">
-        <p className="mb-1.5 text-xs text-muted-foreground">Format</p>
+        <p className="mb-2 text-sm text-foreground/80">Format</p>
         <Segmented
           value={settings.exportFormat}
           options={[
@@ -44,14 +44,14 @@ export default function ExportPanel({
           ]}
           onChange={(exportFormat) => onChange({ exportFormat })}
         />
-        <p className="mb-1.5 mt-3 text-xs text-muted-foreground">Size, longest side</p>
+        <p className="mb-2 mt-4 text-sm text-foreground/80">Size, longest side</p>
         <Segmented
           value={String(settings.exportEdge)}
           options={SIZES.map((s) => ({ value: String(s.value), label: s.label }))}
           onChange={(v) => onChange({ exportEdge: Number(v) })}
         />
         {settings.transparentBg && (
-          <p className="mt-2 text-[11px] text-muted-foreground">
+          <p className="mt-2 text-xs text-muted-foreground">
             {settings.exportFormat === 'png'
               ? 'The background stays transparent.'
               : 'JPG has no transparency, so the background turns white.'}

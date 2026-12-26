@@ -90,7 +90,7 @@ export default function ProductPanel({
             >
               <ModelThumb preset={p} />
             </span>
-            <span className="mt-1 line-clamp-2 min-h-[2lh] text-[11px] leading-tight text-foreground/85">{p.name}</span>
+            <span className="mt-1 line-clamp-2 min-h-[2lh] text-xs leading-tight text-foreground/85">{p.name}</span>
           </button>
         );
       })}
@@ -107,7 +107,7 @@ export default function ProductPanel({
           </div>
           <div className="min-w-0 flex-1">
             <p className="truncate text-sm font-semibold">{preset.name}</p>
-            <p className="text-xs tabular-nums text-muted-foreground">
+            <p className="text-[13px] tabular-nums text-muted-foreground">
               {formatDimensions(preset, unit)}
               {isCustom && ' · custom'}
             </p>
@@ -125,13 +125,13 @@ export default function ProductPanel({
 
       <div className="sticky top-0 z-10 -mx-5 bg-background px-5 pb-2 pt-3">
         <div className="relative">
-          <Search className="pointer-events-none absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+          <Search className="pointer-events-none absolute left-3.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
           <Input
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder={`Search ${PRESETS.length} products`}
             aria-label="Search models"
-            className="h-9 bg-card px-8"
+            className="h-11 bg-card px-10"
           />
           {query && (
             <Button
@@ -150,7 +150,7 @@ export default function ProductPanel({
       {results ? (
         results.length ? (
           <>
-            <p className="mb-2 text-xs text-muted-foreground">
+            <p className="mb-2 text-[13px] text-muted-foreground">
               {results.length} {results.length === 1 ? 'product' : 'products'} found
             </p>
             {grid(results)}
@@ -166,7 +166,7 @@ export default function ProductPanel({
             <ArrowLeft data-icon="inline-start" />
             All categories
           </Button>
-          <h2 className="mb-2 text-[15px] font-semibold tracking-tight">{group}</h2>
+          <h2 className="mb-2 text-base font-semibold tracking-tight">{group}</h2>
           {grid(BY_GROUP.find((g) => g.group === group)?.items ?? [])}
         </>
       ) : (
@@ -174,7 +174,7 @@ export default function ProductPanel({
           {BY_GROUP.map(({ group: g, items, featured }) => (
             <section key={g}>
               <div className="mb-1.5 flex items-center justify-between">
-                <h2 className="text-[15px] font-semibold tracking-tight">{g}</h2>
+                <h2 className="text-base font-semibold tracking-tight">{g}</h2>
                 {items.length > featured.length && (
                   <Button
                     variant="ghost"

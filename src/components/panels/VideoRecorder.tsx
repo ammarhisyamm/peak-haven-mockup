@@ -62,7 +62,7 @@ export default function VideoRecorder({
         onChange={(v) => setSeconds(Number(v))}
       />
 
-      <p className="mt-3 flex items-center gap-2 text-xs text-muted-foreground">
+      <p className="mt-3 flex items-center gap-2 text-[13px] text-muted-foreground">
         <span className="inline-block size-4 shrink-0 rounded-sm border border-input" style={{ background }} />
         Videos can't be transparent, so they use this color or the background you picked in Scene.
       </p>
@@ -77,7 +77,7 @@ export default function VideoRecorder({
         {busy ? <Loader2 className="animate-spin" data-icon="inline-start" /> : <Video data-icon="inline-start" />}
         {busy ? `Recording ${seconds}s…` : 'Record video'}
       </Button>
-      {error && <p className="mt-2 text-xs text-destructive">{error}</p>}
+      {error && <p className="mt-2 text-[13px] text-destructive">{error}</p>}
 
       {result && (
         <div className="mt-4 space-y-2">

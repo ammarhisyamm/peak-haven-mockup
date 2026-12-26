@@ -63,7 +63,7 @@ function BackdropTile({
           </span>
         )}
       </div>
-      {label && <p className="mt-1 truncate text-[11px] font-medium text-foreground/80">{label}</p>}
+      {label && <p className="mt-1 truncate text-xs font-medium text-foreground/80">{label}</p>}
     </button>
   );
 }
@@ -126,7 +126,7 @@ function Generator({ kind, selected, onSelect }: { kind: BackdropKind; selected:
   };
 
   const custom = maker.color !== null && !TONES.some((t) => t.color === maker.color);
-  const dot = 'size-7 rounded-full border border-black/10 outline-none transition focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2';
+  const dot = 'size-9 rounded-full border border-black/10 outline-none transition focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2';
   const on = 'ring-2 ring-ring ring-offset-2 ring-offset-card';
 
   return (
@@ -139,7 +139,7 @@ function Generator({ kind, selected, onSelect }: { kind: BackdropKind; selected:
               type="button"
               aria-pressed={maker.theme === t.id}
               onClick={() => setMaker({ theme: t.id })}
-              className={`rounded-full border px-2.5 py-1 text-xs font-medium outline-none transition focus-visible:ring-2 focus-visible:ring-ring ${
+              className={`rounded-full border min-h-9 px-3.5 text-[13px] font-medium outline-none transition focus-visible:ring-2 focus-visible:ring-ring ${
                 maker.theme === t.id ? 'border-primary bg-primary text-primary-foreground' : 'border-border text-foreground/75 hover:border-input'
               }`}
             >
@@ -176,10 +176,10 @@ function Generator({ kind, selected, onSelect }: { kind: BackdropKind; selected:
           title="Your own color"
           value={maker.color ?? '#c9b8f0'}
           onChange={(e) => setMaker({ color: e.target.value })}
-          className={`h-7 w-9 cursor-pointer rounded-md border border-border bg-card p-0.5 ${custom ? on : ''}`}
+          className={`size-9 cursor-pointer rounded-lg border border-border bg-card p-0.5 ${custom ? on : ''}`}
         />
       </div>
-      <Button onClick={generate} className="mt-3 h-10 w-full rounded-full font-display font-bold">
+      <Button onClick={generate} className="mt-3 h-11 w-full rounded-full font-display font-bold">
         <Sparkles data-icon="inline-start" />
         {batch ? 'Generate again' : `Generate ${NOUN[kind]}`}
       </Button>
@@ -191,7 +191,7 @@ function Generator({ kind, selected, onSelect }: { kind: BackdropKind; selected:
             ))}
           </div>
           {maker.batches.length > 1 && (
-            <div className="mt-1.5 flex items-center justify-center gap-1 text-xs tabular-nums text-muted-foreground">
+            <div className="mt-1.5 flex items-center justify-center gap-1 text-[13px] tabular-nums text-muted-foreground">
               <Button variant="ghost" size="icon-sm" aria-label="Earlier results" disabled={maker.at === 0} onClick={() => setMaker({ at: maker.at - 1 })}>
                 <ChevronLeft />
               </Button>
@@ -236,7 +236,7 @@ export default function BackgroundPicker({
               type="button"
               onClick={() => onChange({ transparentBg: true, backdrop: null })}
               aria-pressed={plain && settings.transparentBg}
-              className={`h-9 w-full rounded-lg border px-3 text-xs font-medium transition bg-[linear-gradient(45deg,#e2e8f0_25%,transparent_25%,transparent_75%,#e2e8f0_75%),linear-gradient(45deg,#e2e8f0_25%,transparent_25%,transparent_75%,#e2e8f0_75%)] bg-position-[0_0,5px_5px] bg-size-[10px_10px] ${
+              className={`h-11 w-full rounded-xl border px-3 text-sm font-medium transition bg-[linear-gradient(45deg,#e2e8f0_25%,transparent_25%,transparent_75%,#e2e8f0_75%),linear-gradient(45deg,#e2e8f0_25%,transparent_25%,transparent_75%,#e2e8f0_75%)] bg-position-[0_0,5px_5px] bg-size-[10px_10px] ${
                 plain && settings.transparentBg
                   ? 'border-emerald-500 text-emerald-700 ring-2 ring-emerald-500/30'
                   : 'border-slate-200 text-slate-600'
@@ -250,7 +250,7 @@ export default function BackgroundPicker({
                 type="button"
                 onClick={() => onChange({ bgColor: color, transparentBg: false, backdrop: null })}
                 aria-label={`Background ${color}`}
-                className={`h-8 w-8 rounded-lg border border-slate-300 ${
+                className={`size-11 rounded-xl border border-slate-300 ${
                   plain && !settings.transparentBg && settings.bgColor === color ? 'ring-2 ring-emerald-500 ring-offset-2' : ''
                 }`}
                 style={{ background: color }}
@@ -260,27 +260,27 @@ export default function BackgroundPicker({
               type="color"
               value={settings.bgColor}
               onChange={(e) => onChange({ bgColor: e.target.value, transparentBg: false, backdrop: null })}
-              className="h-8 w-10 cursor-pointer rounded-lg border border-slate-300 bg-white p-0.5"
+              className="size-11 cursor-pointer rounded-xl border border-slate-300 bg-white p-0.5"
               aria-label="Custom background color"
             />
           </div>
-          <p className="mt-2 text-[11px] text-muted-foreground">Transparent exports as a cut-out PNG that keeps its shadow.</p>
+          <p className="mt-2 text-xs text-muted-foreground">Transparent exports as a cut-out PNG that keeps its shadow.</p>
         </div>
       ) : (
         <>
           <Generator key={tab} kind={tab} selected={settings.backdrop} onSelect={select} />
           {tab === 'scene' && hasProps && (
-            <div className="mt-2 flex min-h-7 items-center gap-1.5 text-xs text-muted-foreground">
+            <div className="mt-2 flex min-h-10 items-center gap-1.5 text-[13px] text-muted-foreground">
               <Move className="size-3.5 shrink-0" />
               <span className="flex-1">Drag the props in the picture to move them.</span>
               {moved && (
-                <Button variant="ghost" size="sm" className="h-7 px-2" onClick={() => onChange({ propMoves: {} })}>
+                <Button variant="ghost" size="sm" onClick={() => onChange({ propMoves: {} })}>
                   Reset props
                 </Button>
               )}
             </div>
           )}
-          <p className="mb-2 mt-4 text-xs font-medium text-muted-foreground">Ready-made</p>
+          <p className="mb-2 mt-4 text-[13px] font-medium text-muted-foreground">Ready-made</p>
           <div className="grid grid-cols-3 gap-2">
             {BACKDROPS.filter((b) => b.kind === tab).map((b) => (
               <BackdropTile key={b.id} backdrop={b} label={b.label} active={settings.backdrop === b.id} onSelect={() => select(b.id)} />

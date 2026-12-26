@@ -51,15 +51,15 @@ export default function ProjectList({
           onKeyDown={(e) => e.key === 'Enter' && save()}
           placeholder="Project name"
           aria-label="Project name"
-          className="h-9 min-w-0 flex-1"
+          className="min-w-0 flex-1"
         />
-        <Button onClick={save} disabled={busy} className="h-9 font-semibold">
+        <Button onClick={save} disabled={busy} className="font-semibold">
           {busy ? <Loader2 className="animate-spin" data-icon="inline-start" /> : <Save data-icon="inline-start" />}
           Save
         </Button>
       </div>
-      <p className="mt-1.5 text-[11px] text-muted-foreground">Projects are saved in this browser, artwork included.</p>
-      {error && <p className="mt-2 text-xs text-destructive">{error}</p>}
+      <p className="mt-1.5 text-xs text-muted-foreground">Projects are saved in this browser, artwork included.</p>
+      {error && <p className="mt-2 text-[13px] text-destructive">{error}</p>}
 
       <ul className="mt-3 max-h-[50vh] space-y-2 overflow-y-auto">
         {projects === null && <li className="py-4 text-center text-sm text-muted-foreground">Loading…</li>}
@@ -69,7 +69,7 @@ export default function ProjectList({
             <img src={p.thumbnail} alt="" className="h-14 w-14 rounded-lg bg-muted object-contain" />
             <div className="min-w-0 flex-1">
               <p className="truncate text-sm font-medium text-foreground">{p.name}</p>
-              <p className="text-xs text-muted-foreground">
+              <p className="text-[13px] text-muted-foreground">
                 {p.doc.presetId} · {new Date(p.updatedAt).toLocaleDateString()}
               </p>
             </div>

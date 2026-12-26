@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState, type ChangeEvent, type DragEvent, type ReactNode } from 'react';
-import { ChevronDown, Layers, Upload, X } from 'lucide-react';
+import { ChevronDown, Layers, RotateCcw, Upload, X } from 'lucide-react';
 import {
   editableSize,
   fromMm,
@@ -23,9 +23,9 @@ import { ToggleGroup, ToggleGroupItem } from './toggle-group';
 export function Field({ label, children, hint }: { label: string; children: ReactNode; hint?: ReactNode }) {
   return (
     <div className="rounded-xl border border-border bg-card px-3.5 py-2.5 shadow-xs">
-      <p className="text-xs text-muted-foreground">{label}</p>
+      <p className="text-[13px] text-muted-foreground">{label}</p>
       <div className="mt-0.5">{children}</div>
-      {hint && <p className="mt-1 text-[11px] text-muted-foreground">{hint}</p>}
+      {hint && <p className="mt-1 text-xs text-muted-foreground">{hint}</p>}
     </div>
   );
 }
@@ -33,7 +33,7 @@ export function Field({ label, children, hint }: { label: string; children: Reac
 export function SectionLabel({ children, aside }: { children: ReactNode; aside?: ReactNode }) {
   return (
     <div className="mb-2 mt-5 flex items-center justify-between">
-      <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">{children}</h3>
+      <h3 className="text-[13px] font-semibold uppercase tracking-wide text-muted-foreground">{children}</h3>
       {aside}
     </div>
   );
@@ -68,11 +68,11 @@ export function Section({
           aria-expanded={open}
           aria-controls={id}
           onClick={toggle}
-          className="flex w-full items-center gap-3 rounded-md py-3.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          className="flex w-full items-center gap-3 rounded-md py-4 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
-          <span className="text-[15px] font-semibold tracking-tight text-foreground">{title}</span>
-          <span className="min-w-0 flex-1 truncate text-right text-xs font-normal text-muted-foreground">{!open && summary}</span>
-          <ChevronDown className={`size-4 shrink-0 text-muted-foreground transition-transform ${open ? 'rotate-180' : ''}`} />
+          <span className="text-lg font-semibold tracking-tight text-foreground">{title}</span>
+          <span className="min-w-0 flex-1 truncate text-right text-[13px] font-normal text-muted-foreground">{!open && summary}</span>
+          <ChevronDown className={`size-5 shrink-0 text-muted-foreground transition-transform ${open ? 'rotate-180' : ''}`} />
         </button>
       </h2>
       {open && (
@@ -84,6 +84,90 @@ export function Section({
   );
 }
 
+/**
+ * A labelled slider for the sidebar: wide enough to grab anywhere, with the value in a box that can
+ * be typed in. A button brings it back to `resetTo` once it has been changed.
+ */
+export function SliderRow({
+  label,
+  swatch,
+  value,
+  min,
+  max,
+  step = 1,
+  unit = '',
+  signed = false,
+  resetTo,
+  onChange,
+}: {
+  label: string;
+  /** Color dot in front of the label. */
+  swatch?: string;
+  value: number;
+  min: number;
+  max: number;
+  step?: number;
+  unit?: string;
+  /** Shows a plus in front of positive values. */
+  signed?: boolean;
+  resetTo?: number;
+  onChange: (v: number) => void;
+}) {
+  const [draft, setDraft] = useState<string | null>(null);
+  const before = useRef<number | null>(null);
+  const id = useId();
+  const apply = () => {
+    if (draft === null) return;
+    const v = parseFloat(draft.replace(',', '.'));
+    if (Number.isFinite(v)) onChange(Math.min(max, Math.max(min, Math.round(v / step) * step)));
+    setDraft(null);
+  };
+  const shown = `${signed && value > 0 ? '+' : ''}${value}`;
+  return (
+    <div>
+      <div className="mb-2 flex h-9 items-center gap-2">
+        <label htmlFor={id} className="flex min-w-0 flex-1 items-center gap-2.5 text-[15px] text-foreground">
+          {swatch && <span className="size-3.5 shrink-0 rounded-full ring-1 ring-border" style={{ background: swatch }} />}
+          <span className="truncate">{label}</span>
+        </label>
+        {resetTo !== undefined && value !== resetTo && (
+          <Button variant="ghost" size="icon-xs" className="size-9 text-muted-foreground" onClick={() => onChange(resetTo)} aria-label={`Reset ${label.toLowerCase()}`} title="Reset">
+            <RotateCcw />
+          </Button>
+        )}
+        <span className="flex h-9 w-[4.75rem] items-center justify-end rounded-lg border border-border bg-card px-2.5 text-sm tabular-nums focus-within:border-ring focus-within:ring-3 focus-within:ring-ring/30">
+          <input
+            id={id}
+            inputMode="decimal"
+            value={draft ?? shown}
+            onFocus={(e) => e.target.select()}
+            onChange={(e) => setDraft(e.target.value)}
+            onBlur={apply}
+            onKeyDown={(e) => e.key === 'Enter' && e.currentTarget.blur()}
+            className="w-full min-w-0 bg-transparent text-right outline-none"
+          />
+          {unit && <span className="pl-0.5 text-muted-foreground">{unit}</span>}
+        </span>
+      </div>
+      <div className="h-11 rounded-xl bg-muted p-1 ring-1 ring-inset ring-border">
+        <Slider
+          min={min}
+          max={max}
+          step={step}
+          value={[value]}
+          onValueChange={([v]) => onChange(v)}
+          aria-label={label}
+          // On a phone a finger that lands here may only want to scroll: put the value back then.
+          onPointerDownCapture={() => (before.current = value)}
+          onPointerCancel={() => before.current !== null && onChange(before.current)}
+          className="slider-block h-full touch-pan-y cursor-pointer"
+        />
+      </div>
+    </div>
+  );
+}
+
+/** A slider for a 0..1 kind of value, shown as a percentage. */
 export function RangeField({
   label,
   value,
@@ -98,12 +182,7 @@ export function RangeField({
   onChange: (v: number) => void;
 }) {
   return (
-    <div className="mb-2 mt-3 text-sm text-foreground/85">
-      <p className="mb-2.5 flex justify-between">
-        {label} <span className="tabular-nums text-muted-foreground">{Math.round(value * 100)}%</span>
-      </p>
-      <Slider min={min} max={max} step={0.05} value={[value]} onValueChange={([v]) => onChange(v)} aria-label={label} />
-    </div>
+    <SliderRow label={label} unit="%" value={Math.round(value * 100)} min={Math.round(min * 100)} max={Math.round(max * 100)} step={5} onChange={(v) => onChange(v / 100)} />
   );
 }
 
@@ -140,7 +219,7 @@ export function Segmented<T extends string>({
 
 export function Toggle({ checked, onChange, label }: { checked: boolean; onChange: (v: boolean) => void; label: string }) {
   return (
-    <Label className="flex cursor-pointer items-center justify-between py-1.5 text-sm font-normal text-foreground/85">
+    <Label className="flex cursor-pointer items-center justify-between min-h-11 gap-3 text-[15px] font-normal text-foreground">
       {label}
       <Switch checked={checked} onCheckedChange={onChange} />
     </Label>
@@ -209,7 +288,7 @@ export function DropZone({
             <Upload data-icon="inline-start" />
             {title}
           </Button>
-          <p className="text-xs text-muted-foreground">{hint}</p>
+          <p className="text-[13px] text-muted-foreground">{hint}</p>
         </>
       )}
       <input
@@ -264,14 +343,14 @@ export function FaceUploadRow({
       <button
         type="button"
         onClick={() => inputRef.current?.click()}
-        className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-dashed border-input bg-muted text-muted-foreground hover:border-primary hover:text-primary"
+        className="flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-dashed border-input bg-muted text-muted-foreground hover:border-primary hover:text-primary"
         aria-label={`Upload ${label}`}
       >
         {url ? <img src={url} alt="" className="h-full w-full object-cover" /> : <Layers className="h-4 w-4" />}
       </button>
       <div className="min-w-0 flex-1">
         <p className="text-sm font-medium text-foreground">{label}</p>
-        <p className="text-xs text-muted-foreground">{url ? 'Own artwork' : inherited ? 'From full dieline' : 'Empty'}</p>
+        <p className="text-[13px] text-muted-foreground">{url ? 'Own artwork' : inherited ? 'From full dieline' : 'Empty'}</p>
       </div>
       <Button size="sm" variant="outline" onClick={() => inputRef.current?.click()}>
         {url ? 'Replace' : 'Upload'}
@@ -368,7 +447,7 @@ export function SizeEditor({
       <div className={`grid gap-2 ${fields.length === 3 ? 'grid-cols-3' : 'grid-cols-2'}`}>
         {fields.map((f) => (
           <div key={f.key} className="grid gap-1.5">
-            <Label htmlFor={`size-${f.key}`} className="text-xs font-normal text-muted-foreground">
+            <Label htmlFor={`size-${f.key}`} className="text-[13px] font-normal text-muted-foreground">
               {f.label}
             </Label>
             <Input
@@ -385,7 +464,7 @@ export function SizeEditor({
         ))}
       </div>
       {!valid && (
-        <p className="text-xs text-destructive">
+        <p className="text-[13px] text-destructive">
           Each size must be between {fromMm(LIMITS.min, unit).toFixed(unit === 'mm' ? 0 : 2)} and{' '}
           {fromMm(LIMITS.max, unit).toFixed(unit === 'mm' ? 0 : 1)} {unit}.
         </p>
