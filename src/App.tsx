@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react';
 import {
   Box,
+  Camera,
   Download,
   Focus,
   FolderOpen,
@@ -24,6 +25,7 @@ import {
 } from 'lucide-react';
 import SceneViewport, { type SceneViewportHandle, type ViewName, type VideoMode } from './components/SceneViewport';
 import PhotoViewport from './components/PhotoViewport';
+import ProductPhoto from './components/ProductPhoto';
 import ProductPanel from './components/panels/ProductPanel';
 import DesignPanel from './components/panels/DesignPanel';
 import PhotoPanel from './components/panels/PhotoPanel';
@@ -51,7 +53,9 @@ import { useEditor, type EditorDoc } from './state/editor';
 import { DEFAULT_PRINT, DEFAULT_SETTINGS, type PrintSetup, type ViewSettings } from './state/settings';
 import { canvasBlob, isPdf, openSource } from './lib/print/client';
 import { NEUTRAL_COLOR } from './lib/colorAdjust';
+import { photoSceneId } from './lib/backdrops';
 import { PHOTO_SHOTS } from './lib/photo';
+import { photoOf, startColors } from './lib/productPhotos';
 import { DEFAULT_PLACEMENT } from './lib/artPlacement';
 import { Button } from './components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from './components/ui/dialog';
@@ -142,10 +146,24 @@ export default function App() {
   const [dielineUrl, setDielineUrl] = useState<string | null>(null);
 
   const basePreset = useMemo(() => getPreset(doc.presetId), [doc.presetId]);
-  const preset = useMemo(() => resolvePreset(basePreset, doc.size), [basePreset, doc.size]);
-  const openable = canOpen(preset);
-  const { photo } = preset;
-  const photoColors = photo ? (doc.photo ?? PHOTO_SHOTS[photo].colors) : null;
+  // Every product comes as a studio photo and as a 3D model.
+  const available = useMemo(() => photoOf(basePreset), [basePreset]);
+  const photo = available && (doc.view ?? (basePreset.photo ? 'photo' : '3d')) === 'photo' ? available : null;
+  const inPhoto = photo !== null;
+  // Photos show the standard size.
+  const preset = useMemo(() => {
+    const model = { ...basePreset, photo: undefined };
+    return inPhoto ? model : resolvePreset(model, doc.size);
+  }, [basePreset, doc.size, inPhoto]);
+  const openable = !photo && canOpen(preset);
+  const photoColors = available ? (doc.photo ?? ('studio' in available ? PHOTO_SHOTS[available.studio].colors : startColors(basePreset))) : null;
+  // The vials of a studio photo keep their cap and liquid in 3D.
+  const vialLook = useMemo(
+    () => (basePreset.photo && photoColors ? { cap: photoColors.cap, liquid: photoColors.liquid, metal: basePreset.photo !== 'ledge' } : null),
+    [basePreset, photoColors],
+  );
+  // Only round products have a label to turn.
+  const turnable = preset.category === 'bottle' || preset.category === 'set';
   const patchSettings = useCallback(
     (patch: Partial<ViewSettings>) =>
       setSettings((s) => ({
@@ -353,6 +371,13 @@ export default function App() {
     [doc.open, update],
   );
 
+  const changeView = (view: 'photo' | '3d') => {
+    update({ view });
+    // A studio photo keeps its wall and table in 3D, unless a scene was picked before.
+    const free = settings.backdrop === null || settings.backdrop.startsWith('photo:');
+    if (view === '3d' && photoColors && basePreset.photo && free) patchSettings({ backdrop: photoSceneId(photoColors.wall, photoColors.table) });
+  };
+
   const showDieline = () => setDielineUrl(URL.createObjectURL(dielineBlob()));
   const closeDieline = () => {
     if (dielineUrl) URL.revokeObjectURL(dielineUrl);
@@ -414,10 +439,20 @@ export default function App() {
             const { artwork } = docRef.current;
             const vials = [presetRef.current, getPreset(presetId)].every((p) => p.category === 'bottle' || p.category === 'set');
             const moved = vials && from !== to && artwork[from] && !artwork[to] ? { artwork: { ...artwork, [to]: artwork[from], [from]: null } } : {};
+            // The table of a studio photo was only there for its vials.
+            if (!getPreset(presetId).photo && settings.backdrop?.startsWith('photo:')) patchSettings({ backdrop: null });
             // A kit is about the vials inside.
-            update({ presetId, size: null, photo: null, ...(getPreset(presetId).photo ? { finish: 'matte' as const } : {}), ...moved, open: isFittedBox(getPreset(presetId)) ? 1 : 0, ...(color ? { baseColor: color } : {}) });
+            update({
+              presetId,
+              size: null,
+              photo: null,
+              // A studio photo opens as a photo; otherwise the view that was chosen stays.
+              ...(getPreset(presetId).photo || basePreset.photo ? { view: undefined } : {}),
+              ...moved,
+              open: isFittedBox(getPreset(presetId)) ? 1 : 0, ...(color ? { baseColor: color } : {}) });
           }}
           onSize={(size) => update({ size })}
+          photo={inPhoto}
         />
       );
       break;
@@ -454,12 +489,13 @@ export default function App() {
           onPlacement={(placement) => update({ placement }, 'placement')}
           designed={!!label}
           onDesign={() => setDesigning(true)}
+          photo={inPhoto}
         />
       );
       break;
     case 'scene':
-      panelContent = photoColors ? (
-        <PhotoPanel colors={photoColors} onColors={(patch) => update({ photo: { ...photoColors, ...patch } }, 'photo')} settings={settings} onChange={patchSettings} />
+      panelContent = photo && photoColors ? (
+        <PhotoPanel scene={'studio' in photo ? 'vials' : photo.shot.scene} colors={photoColors} onColors={(patch) => update({ photo: { ...photoColors, ...patch } }, 'photo')} settings={settings} onChange={patchSettings} />
       ) : (
         <ScenePanel settings={settings} onChange={patchSettings} layoutId={doc.layoutId} onLayout={(layoutId) => update({ layoutId })} lid={openable ? doc.open : null} onLid={(open) => update({ open }, 'open')} />
       );
@@ -472,7 +508,7 @@ export default function App() {
           onExport={exportImage}
           isExporting={isExporting}
           canOpen={openable}
-          photo={!!photo}
+          photo={inPhoto}
           videoBackground={videoBackground}
           onRecord={recordVideo}
         />
@@ -577,10 +613,27 @@ export default function App() {
             )}
             {/* On phones the view buttons sit in a row of their own, so they never cover the product. */}
             <div className={`absolute inset-0 md:bottom-0 ${canvasOpen ? '' : 'bottom-12'}`}>
-              {photo && photoColors ? (
+              {photo && photoColors && 'shot' in photo ? (
+              <ProductPhoto
+                ref={viewportRef}
+                shot={photo.shot}
+                preset={preset}
+                artwork={artwork}
+                // Board and kraft are colors too; gloss and foil depend on the light in the photo.
+                finish={doc.finish === 'kraft' || doc.finish === 'corrugated' ? doc.finish : 'matte'}
+                baseColor={doc.baseColor}
+                labelShift={doc.labelShift ?? 0}
+                onLabelShift={turnable ? (labelShift) => update({ labelShift }, 'labelShift') : undefined}
+                color={doc.color ?? NEUTRAL_COLOR}
+                placement={doc.placement ?? DEFAULT_PLACEMENT}
+                colors={photoColors}
+                light={settings.lightIntensity}
+                panMode={panMode}
+              />
+              ) : photo && photoColors && 'studio' in photo ? (
               <PhotoViewport
                 ref={viewportRef}
-                photo={photo}
+                photo={photo.studio}
                 preset={preset}
                 artwork={artwork}
                 finish="matte"
@@ -609,9 +662,25 @@ export default function App() {
                 onPropMove={moveProp}
                 panMode={panMode}
                 viewOffsetPx={0}
+                vialLook={vialLook}
               />
               )}
             </div>
+
+            {/* Photo or 3D */}
+            {available && !canvasOpen && (
+              <ToggleGroup
+                type="single"
+                spacing={1}
+                value={photo ? 'photo' : '3d'}
+                onValueChange={(view) => view && changeView(view as 'photo' | '3d')}
+                aria-label="Show as"
+                className="absolute left-1/2 top-3 z-10 hidden -translate-x-1/2 rounded-full border border-border bg-card/95 p-1 shadow-sm backdrop-blur-sm md:flex"
+              >
+                <ViewToggle value="photo" icon={Camera} label="Photo" />
+                <ViewToggle value="3d" icon={Rotate3d} label="3D" />
+              </ToggleGroup>
+            )}
 
             {/* Canvas tools, left edge */}
             <div className="absolute left-3 top-1/2 z-10 hidden -translate-y-1/2 flex-col md:flex items-center gap-1 rounded-xl border border-border bg-card/90 p-1 shadow-xs backdrop-blur-sm">
@@ -642,8 +711,24 @@ export default function App() {
             {/* Views + lid, bottom */}
             <div className={`absolute inset-x-0 bottom-0 z-10 justify-center bg-background md:bottom-4 md:bg-transparent md:px-3 ${!canvasOpen ? 'flex' : photo ? 'hidden' : 'hidden md:flex'}`}>
               <div className="flex h-12 w-full items-center justify-evenly gap-1 overflow-x-auto border-t border-border px-2 md:h-auto md:w-auto md:max-w-full md:justify-start md:rounded-xl md:border md:bg-card/90 md:p-1 md:shadow-xs md:backdrop-blur-sm">
+                {/* On phones it stands in the row, clear of the product. */}
+                {available && (
+                  <ToggleGroup
+                    type="single"
+                    spacing={1}
+                    value={photo ? 'photo' : '3d'}
+                    onValueChange={(view) => view && changeView(view as 'photo' | '3d')}
+                    aria-label="Show as"
+                    className="shrink-0 rounded-full border border-border bg-card p-0.5 md:hidden"
+                  >
+                    <ViewToggle value="photo" icon={Camera} label="Photo" />
+                    <ViewToggle value="3d" icon={Rotate3d} label="3D" />
+                  </ToggleGroup>
+                )}
                 {photo ? (
-                  <span className="px-3 text-sm text-muted-foreground md:py-1.5">Drag to turn the label, scroll or pinch to zoom</span>
+                  <span className={`${doc.size ? '' : 'hidden md:inline'} px-3 text-sm text-muted-foreground md:py-1.5`}>
+                    {doc.size ? 'Photos show the standard size' : turnable ? 'Drag to turn the label, scroll or pinch to zoom' : 'Scroll or pinch to zoom, drag to move'}
+                  </span>
                 ) : VIEWS.map((v) => (
                   <Button
                     key={v.id}
@@ -668,7 +753,7 @@ export default function App() {
                         className="px-2 text-muted-foreground"
                       >
                         {doc.open > 0.5 ? <PackageOpen data-icon="inline-start" /> : <PackageCheck data-icon="inline-start" />}
-                        {doc.open > 0.5 ? 'Close' : 'Open'}
+                        <span className="hidden sm:inline">{doc.open > 0.5 ? 'Close' : 'Open'}</span>
                       </Button>
                       <Slider
                         min={0}
@@ -866,6 +951,18 @@ function PanelTabs({
         })}
       </TabsList>
     </Tabs>
+  );
+}
+
+function ViewToggle({ value, label, icon: Icon }: { value: string; label: string; icon: LucideIcon }) {
+  return (
+    <ToggleGroupItem
+      value={value}
+      className="h-10 gap-1.5 rounded-full! px-3 text-sm font-medium text-muted-foreground hover:text-foreground data-[state=on]:bg-primary data-[state=on]:text-primary-foreground md:h-9 md:min-w-24 md:px-4"
+    >
+      <Icon className="hidden size-4 md:block" strokeWidth={2} />
+      {label}
+    </ToggleGroupItem>
   );
 }
 

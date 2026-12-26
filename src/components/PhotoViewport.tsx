@@ -1,17 +1,17 @@
-import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState, type MutableRefObject, type PointerEvent as ReactPointerEvent } from 'react';
-import { Canvas, useFrame, useThree, type RootState } from '@react-three/fiber';
+import { forwardRef, useEffect, useMemo, type MutableRefObject } from 'react';
+import { useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
-import { Loader2 } from 'lucide-react';
 import type { ArtworkMap, FaceKey, FinishId, PackagingPreset } from '../constants/presets';
 import { rowFaces } from '../constants/presets';
 import type { Placement } from '../lib/artPlacement';
 import { textureAspect } from '../lib/artPlacement';
 import type { ColorAdjust } from '../lib/colorAdjust';
-import { LAYER_LIMITS, PHOTO_LABEL, PHOTO_LAYERS, PHOTO_SHOTS, photoUrl, type PhotoColors, type PhotoId, type PhotoLayer } from '../lib/photo';
+import { LAYER_LIMITS, PHOTO_LABEL, PHOTO_LAYERS, PHOTO_SHOTS, photoUrl, type PhotoColors, type PhotoId } from '../lib/photo';
+import { FILM } from '../lib/photoFilm';
 import { FULL_WRAP, labelFit } from '../lib/shapes';
 import { useAdjustedTextures } from '../lib/useAdjustedTextures';
 import { usePrintTextures, useSceneTextures } from './PackagingModel';
-import { screenRatio } from './SmoothMotion';
+import PhotoStage, { usePictures, type PhotoStatus, type PhotoView } from './PhotoStage';
 import type { SceneViewportHandle } from './SceneViewport';
 
 const MAX_VIALS = 3;
@@ -94,9 +94,7 @@ vec3 labelColor(int i, vec2 size, vec3 at, float blur) {
   return mix(paper, c.rgb, c.a * inside.x * inside.y);
 }
 
-vec3 encode(vec3 c) {
-  return mix(c * 12.92, 1.055 * pow(max(c, 1e-5), vec3(1.0 / 2.4)) - 0.055, step(0.0031308, c));
-}
+${FILM}
 
 void main() {
   vec2 at = middle + (vAt - 0.5) * part;
@@ -141,45 +139,10 @@ void main() {
   // A little brighter than the light alone makes it, so brand colors keep the strength they have on screen.
   c += share(print, at, 3) * 1.2 * printed + share(cap, at, 4) * capColor;
   c *= pow(liquid, vec3(share(depth, at, 5))) * light;
-  // Bright spots roll off softly, as on film; everything darker keeps its true color.
-  c = mix(c, 0.7 + 0.3 * (1.0 - exp(-(c - 0.7) / 0.3)), step(0.7, c));
-  // Fine grain, as in any photo; it also hides the steps between neighbouring tones on the wall.
-  vec3 seed = fract(vec3(gl_FragCoord.xyx) * 0.1031);
-  seed += dot(seed, seed.yzx + 33.33);
-  float grain = fract((seed.x + seed.y) * seed.z) - 0.5;
-  gl_FragColor = vec4(encode(c) + grain * 2.4 / 255.0, 1.0);
+  gl_FragColor = develop(c);
 }`;
 
 const linear = (color: string) => new THREE.Color(color);
-
-/** The six pictures of a photo, once all of them have arrived. */
-function useLayers(photo: PhotoId): { photo: PhotoId; maps: Record<PhotoLayer, THREE.Texture> } | null | 'failed' {
-  const invalidate = useThree((s) => s.invalidate);
-  const [layers, setLayers] = useState<ReturnType<typeof useLayers>>(null);
-  useEffect(() => {
-    let live = true;
-    let maps: THREE.Texture[] = [];
-    const loader = new THREE.TextureLoader();
-    Promise.all(PHOTO_LAYERS.map((layer) => loader.loadAsync(photoUrl(photo, layer)))).then(
-      (loaded) => {
-        if (!live) return loaded.forEach((t) => t.dispose());
-        maps = loaded;
-        for (const map of maps) {
-          map.format = THREE.RedFormat;
-          map.anisotropy = 4;
-        }
-        setLayers({ photo, maps: Object.fromEntries(PHOTO_LAYERS.map((layer, i) => [layer, maps[i]])) as Record<PhotoLayer, THREE.Texture> });
-        invalidate();
-      },
-      () => live && setLayers('failed'),
-    );
-    return () => {
-      live = false;
-      maps.forEach((t) => t.dispose());
-    };
-  }, [photo, invalidate]);
-  return layers;
-}
 
 /** Average color of a design on its paper, for the light it throws on the things around it. */
 function meanColor(texture: THREE.Texture | undefined, paper: string): THREE.Color {
@@ -199,20 +162,6 @@ function meanColor(texture: THREE.Texture | undefined, paper: string): THREE.Col
   return sum.multiplyScalar(1 / (n * n));
 }
 
-export interface PhotoView {
-  x: number;
-  y: number;
-  zoom: number;
-}
-const WHOLE: PhotoView = { x: 0.5, y: 0.5, zoom: 1 };
-
-/** Never looks past the edge of the photo. */
-function within({ x, y, zoom }: PhotoView): PhotoView {
-  const z = THREE.MathUtils.clamp(zoom, 1, 6);
-  const half = 0.5 / z;
-  return { zoom: z, x: THREE.MathUtils.clamp(x, half, 1 - half), y: THREE.MathUtils.clamp(y, half, 1 - half) };
-}
-
 interface PhotoContentProps {
   photo: PhotoId;
   preset: PackagingPreset;
@@ -225,12 +174,12 @@ interface PhotoContentProps {
   colors: PhotoColors;
   light: number;
   viewRef: MutableRefObject<PhotoView>;
-  onReady: (state: 'loading' | 'ready' | 'failed') => void;
+  onReady: (status: PhotoStatus) => void;
 }
 
 function PhotoContent({ photo, preset, artwork, finish, baseColor, labelShift, color, placement, colors, light, viewRef, onReady }: PhotoContentProps) {
   const invalidate = useThree((s) => s.invalidate);
-  const layers = useLayers(photo);
+  const layers = usePictures(PHOTO_LAYERS.map((layer) => photoUrl(photo, layer)));
   const shot = PHOTO_SHOTS[photo];
   const loaded = useSceneTextures(artwork, preset, placement.dieline);
   const adjusted = useAdjustedTextures(loaded, color);
@@ -291,8 +240,8 @@ function PhotoContent({ photo, preset, artwork, finish, baseColor, labelShift, c
     [geometry, material],
   );
 
-  const ready = layers !== null && layers !== 'failed' && layers.photo === photo;
-  useEffect(() => onReady(layers === 'failed' ? 'failed' : ready ? 'ready' : 'loading'), [ready, layers, onReady]);
+  const ready = Array.isArray(layers);
+  useEffect(() => onReady(ready ? 'ready' : layers === 'failed' ? 'failed' : 'loading'), [ready, layers, onReady]);
 
   useEffect(() => {
     const u = material.uniforms;
@@ -306,7 +255,7 @@ function PhotoContent({ photo, preset, artwork, finish, baseColor, labelShift, c
       u.box.value.set(x, z, w, h);
       u.boxFront.value = front;
     }
-    if (layers && layers !== 'failed') for (const layer of PHOTO_LAYERS) u[layer].value = layers.maps[layer];
+    if (Array.isArray(layers)) PHOTO_LAYERS.forEach((layer, i) => (u[layer].value = layers[i]));
     invalidate();
   }, [material, shot, layers, invalidate]);
 
@@ -355,131 +304,19 @@ function PhotoContent({ photo, preset, artwork, finish, baseColor, labelShift, c
   return <mesh geometry={geometry} material={material} frustumCulled={false} visible={ready} />;
 }
 
-function StateBridge({ stateRef }: { stateRef: MutableRefObject<RootState | null> }) {
-  stateRef.current = useThree();
-  return null;
-}
-
 export interface PhotoViewportProps extends Omit<PhotoContentProps, 'viewRef' | 'onReady'> {
   /** Dragging moves the picture instead of turning the label. */
   panMode: boolean;
   onLabelShift: (degrees: number) => void;
 }
 
-/** A studio photo with the design on it. Drag to turn the label, scroll or pinch to come closer. */
+/** A studio photo of vials with the design on them. Drag to turn the label, scroll or pinch to come closer. */
 const PhotoViewport = forwardRef<SceneViewportHandle, PhotoViewportProps>(function PhotoViewport({ panMode, onLabelShift, ...props }, ref) {
   const { aspect, view } = PHOTO_SHOTS[props.photo];
-  const stateRef = useRef<RootState | null>(null);
-  const viewRef = useRef<PhotoView>(WHOLE);
-  const frame = useRef<HTMLDivElement>(null);
-  const [status, setStatus] = useState<'loading' | 'ready' | 'failed'>('loading');
-  const pointers = useRef(new Map<number, { x: number; y: number }>());
-  const shift = useRef(props.labelShift);
-  shift.current = props.labelShift;
-
-  const show = (next: PhotoView) => {
-    viewRef.current = within(next);
-    stateRef.current?.invalidate();
-  };
-  useEffect(() => show(WHOLE), [props.photo]);
-
-  /** Zooms so that the point under the pointer stays where it is. */
-  const zoomAt = (factor: number, clientX?: number, clientY?: number) => {
-    const rect = frame.current?.getBoundingClientRect();
-    const { x, y, zoom } = viewRef.current;
-    const next = THREE.MathUtils.clamp(zoom * factor, 1, 6);
-    const fx = rect && clientX !== undefined ? (clientX - rect.left) / rect.width - 0.5 : 0;
-    const fy = rect && clientY !== undefined ? 0.5 - (clientY - rect.top) / rect.height : 0;
-    const k = 1 / zoom - 1 / next;
-    show({ zoom: next, x: x + fx * k, y: y + fy * k });
-  };
-  const zoomRef = useRef(zoomAt);
-  zoomRef.current = zoomAt;
-  useEffect(() => {
-    const el = frame.current;
-    if (!el) return;
-    const wheel = (e: WheelEvent) => {
-      e.preventDefault();
-      zoomRef.current(Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.0015)), e.clientX, e.clientY);
-    };
-    el.addEventListener('wheel', wheel, { passive: false });
-    return () => el.removeEventListener('wheel', wheel);
-  }, []);
-
-  const move = (e: ReactPointerEvent) => {
-    const from = pointers.current.get(e.pointerId);
-    const rect = frame.current?.getBoundingClientRect();
-    if (!from || !rect) return;
-    const to = { x: e.clientX, y: e.clientY };
-    const other = [...pointers.current].find(([id]) => id !== e.pointerId)?.[1];
-    pointers.current.set(e.pointerId, to);
-    const { x, y, zoom } = viewRef.current;
-    const [dx, dy] = [(to.x - from.x) / rect.width / zoom, (to.y - from.y) / rect.height / zoom];
-    if (other) {
-      const before = Math.hypot(from.x - other.x, from.y - other.y);
-      const after = Math.hypot(to.x - other.x, to.y - other.y);
-      if (before > 0) zoomAt(after / before, (to.x + other.x) / 2, (to.y + other.y) / 2);
-      show({ ...viewRef.current, x: viewRef.current.x - dx / 2, y: viewRef.current.y + dy / 2 });
-    } else if (panMode || e.buttons === 2) show({ zoom, x: x - dx, y: y + dy });
-    else {
-      // The label follows the pointer: this far across the picture is this far round the vial.
-      const next = shift.current + THREE.MathUtils.radToDeg(dx * view * aspect);
-      shift.current = next - 360 * Math.round(next / 360);
-      onLabelShift(Math.round(shift.current * 10) / 10);
-    }
-  };
-  const release = (e: ReactPointerEvent) => void pointers.current.delete(e.pointerId);
-
-  useImperativeHandle(ref, () => ({
-    capturePNG: (longEdgePx) => {
-      const state = stateRef.current;
-      if (!state || status !== 'ready') return null;
-      const { gl, scene, camera, size } = state;
-      const ratio = gl.getPixelRatio();
-      const edge = Math.min(longEdgePx, gl.capabilities.maxTextureSize, 8192);
-      try {
-        gl.setPixelRatio(1);
-        gl.setSize(Math.round(aspect >= 1 ? edge : edge * aspect), Math.round(aspect >= 1 ? edge / aspect : edge), false);
-        gl.render(scene, camera);
-        return gl.domElement.toDataURL('image/png');
-      } finally {
-        gl.setPixelRatio(ratio);
-        gl.setSize(size.width, size.height, false);
-        gl.render(scene, camera);
-      }
-    },
-    recordVideo: () => Promise.reject(new Error('Studio photos are still pictures.')),
-    resetView: () => show(WHOLE),
-    setView: () => show(WHOLE),
-    zoom: (factor) => zoomAt(1 / factor),
-  }));
-
   return (
-    <div className="flex h-full w-full items-center justify-center [container-type:size]">
-      <div
-        ref={frame}
-        onPointerDown={(e) => {
-          e.currentTarget.setPointerCapture(e.pointerId);
-          pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
-        }}
-        onPointerMove={move}
-        onPointerUp={release}
-        onPointerCancel={release}
-        onContextMenu={(e) => e.preventDefault()}
-        className="relative cursor-grab touch-none overflow-hidden bg-muted active:cursor-grabbing"
-        style={{ aspectRatio: aspect, width: `min(100cqw, ${100 * aspect}cqh)` }}
-      >
-        <Canvas dpr={screenRatio()} frameloop="demand" flat gl={{ preserveDrawingBuffer: true, antialias: false, alpha: false }} className="h-full w-full">
-          <StateBridge stateRef={stateRef} />
-          <PhotoContent {...props} viewRef={viewRef} onReady={setStatus} />
-        </Canvas>
-        {status !== 'ready' && (
-          <div role="status" className="absolute inset-0 grid place-items-center bg-muted text-sm text-muted-foreground">
-            {status === 'loading' ? <Loader2 className="size-6 animate-spin" aria-label="Loading the photo" /> : 'The photo could not be loaded. Check your connection and pick it again.'}
-          </div>
-        )}
-      </div>
-    </div>
+    <PhotoStage ref={ref} photoKey={props.photo} aspect={aspect} panMode={panMode} turn={{ value: props.labelShift, perWidth: THREE.MathUtils.radToDeg(view * aspect), onChange: onLabelShift }}>
+      {(stage) => <PhotoContent {...props} {...stage} />}
+    </PhotoStage>
   );
 });
 

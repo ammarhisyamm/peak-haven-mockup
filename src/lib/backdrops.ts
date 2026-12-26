@@ -556,6 +556,10 @@ function generatedPattern(color: string, seed: number) {
   );
 }
 
+/** Wall and table of a studio photo, as a 3D scene. */
+export const photoSceneId = (wall: string, table: string) => `photo:${wall.slice(1)}:${table.slice(1)}`.toLowerCase();
+const PHOTO_SCENE = /^photo:([0-9a-f]{6}):([0-9a-f]{6})$/;
+
 const GENERATED = /^new-(scene|gradient|pattern):(\w+):([0-9a-f]{6}):(\d+)$/;
 const generated = new Map<string, Backdrop>();
 
@@ -568,6 +572,13 @@ export function getBackdrop(id: string | null): Backdrop | null {
   if (!id) return null;
   const known = BACKDROPS.find((b) => b.id === id) ?? generated.get(id);
   if (known) return known;
+  const photo = PHOTO_SCENE.exec(id);
+  if (photo) {
+    const set = tableSet(`#${photo[2]}`);
+    const backdrop = scene(id, 'Studio photo', { ...set, wall: { ...set.wall, color: `#${photo[1]}` } });
+    generated.set(id, backdrop);
+    return backdrop;
+  }
   const match = GENERATED.exec(id);
   if (!match) return null;
   const [, kind, theme, hex, seed] = match;

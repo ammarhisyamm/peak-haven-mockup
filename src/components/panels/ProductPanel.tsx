@@ -45,6 +45,7 @@ export default function ProductPanel({
   onUnitChange,
   onSelect,
   onSize,
+  photo,
 }: {
   preset: PackagingPreset;
   basePreset: PackagingPreset;
@@ -53,6 +54,8 @@ export default function ProductPanel({
   onUnitChange: (u: Unit) => void;
   onSelect: (id: string) => void;
   onSize: (s: SizeOverride | null) => void;
+  /** Shown as a studio photo, which has one size. */
+  photo: boolean;
 }) {
   const [sizeOpen, setSizeOpen] = useState(false);
   const [query, setQuery] = useState('');
@@ -116,7 +119,7 @@ export default function ProductPanel({
       {/* The product on the stage */}
       <div className={`rounded-xl border border-border bg-card p-3 shadow-xs md:block ${sizeOpen ? 'mb-1' : 'hidden'}`}>
         <div className="flex items-center gap-3">
-          <div className={`size-14 shrink-0 overflow-hidden rounded-lg bg-muted ${preset.photo ? '' : 'p-1.5'}`}>
+          <div className={`size-14 shrink-0 overflow-hidden rounded-lg bg-muted ${basePreset.photo ? '' : 'p-1.5'}`}>
             <ModelThumb preset={basePreset} />
           </div>
           <div className="min-w-0 flex-1">
@@ -126,11 +129,11 @@ export default function ProductPanel({
               {isCustom && ' · custom'}
             </p>
           </div>
-          {!preset.photo && <Button variant="outline" size="sm" aria-expanded={sizeOpen} onClick={() => setSizeOpen((v) => !v)}>
+          {!photo && <Button variant="outline" size="sm" aria-expanded={sizeOpen} onClick={() => setSizeOpen((v) => !v)}>
             {sizeOpen ? 'Close' : 'Edit size'}
           </Button>}
         </div>
-        {sizeOpen && !preset.photo && (
+        {sizeOpen && !photo && (
           <div className="mt-3 border-t border-border pt-3">
             <SizeEditor preset={preset} basePreset={basePreset} unit={unit} onUnitChange={onUnitChange} onApply={onSize} />
           </div>
@@ -160,7 +163,7 @@ export default function ProductPanel({
           )}
         </div>
         {/* The product's own card, with this button, only fits on larger screens. */}
-        {!sizeOpen && !preset.photo && (
+        {!sizeOpen && !photo && (
           <Button variant="outline" onClick={() => setSizeOpen(true)} aria-label="Edit size" className="h-11 rounded-xl bg-card md:hidden">
             <Ruler data-icon="inline-start" />
             Size

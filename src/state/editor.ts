@@ -33,6 +33,8 @@ export interface EditorDoc {
   label?: LabelDesign | null;
   /** Colors of a studio photo; its own ones when unset. */
   photo?: PhotoColors | null;
+  /** A studio photo from the front, or the 3D model. Products start in 3D and studio photos as a photo when unset. */
+  view?: 'photo' | '3d';
 }
 
 export const INITIAL_DOC: EditorDoc = {

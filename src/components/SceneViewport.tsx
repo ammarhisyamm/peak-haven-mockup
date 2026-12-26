@@ -9,6 +9,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type ContextType,
   type MutableRefObject,
   type RefObject,
 } from 'react';
@@ -18,6 +19,7 @@ import * as THREE from 'three';
 import PackagingModel, { getModelLayout, usePrintTextures, useSceneTextures } from './PackagingModel';
 import FloorShadow, { type FloorShadowHandle } from './FloorShadow';
 import SceneBackdrop from './SceneBackdrop';
+import { VialLook } from '../lib/photoMode';
 import { KEY_LIGHT } from '../lib/light';
 import type { BuiltSet } from '../lib/setBuilder';
 import { getBackdrop } from '../lib/backdrops';
@@ -245,6 +247,7 @@ interface SceneContentProps {
   lightTurn: MutableRefObject<number>;
   rootRef: RefObject<THREE.Group>;
   onShadow: (handle: FloorShadowHandle) => () => void;
+  vialLook: ContextType<typeof VialLook>;
 }
 
 /** Packaging instances for the active layout, plus the turntable / open-close animation driver. */
@@ -265,6 +268,7 @@ function SceneContent({
   lightTurn,
   rootRef,
   onShadow,
+  vialLook,
 }: SceneContentProps) {
   // Loaded once and shared by every instance in the layout.
   const loadedTextures = useSceneTextures(artwork, preset, placement.dieline);
@@ -314,15 +318,17 @@ function SceneContent({
       <group ref={rootRef}>
         {placed.instances.map((inst, i) => (
           <group key={i} position={inst.position} rotation={new THREE.Euler(...inst.rotation, 'YXZ')}>
-            <PackagingModel
-              preset={preset}
-              textures={textures}
-              finish={finish}
-              baseColor={baseColor}
-              openRef={openRef}
-              labelShift={labelShift}
-              placement={placement}
-            />
+            <VialLook.Provider value={vialLook}>
+              <PackagingModel
+                preset={preset}
+                textures={textures}
+                finish={finish}
+                baseColor={baseColor}
+                openRef={openRef}
+                labelShift={labelShift}
+                placement={placement}
+              />
+            </VialLook.Provider>
           </group>
         ))}
       </group>
@@ -442,10 +448,12 @@ export interface SceneViewportProps {
   panMode: boolean;
   /** Horizontal shift (px) of the image so the model centers beside floating panels. */
   viewOffsetPx: number;
+  /** Cap and liquid of a studio photo that is shown in 3D. */
+  vialLook?: ContextType<typeof VialLook>;
 }
 
 const SceneViewport = forwardRef<SceneViewportHandle, SceneViewportProps>(function SceneViewport(
-  { preset, artwork, finish, baseColor, layoutId, open, labelShift, color, placement, settings, onPropMove, panMode, viewOffsetPx },
+  { preset, artwork, finish, baseColor, layoutId, open, labelShift, color, placement, settings, onPropMove, panMode, viewOffsetPx, vialLook = null },
   ref,
 ) {
   const stateRef = useRef<RootState | null>(null);
@@ -659,6 +667,7 @@ const SceneViewport = forwardRef<SceneViewportHandle, SceneViewportProps>(functi
         lightTurn={lightTurn}
         rootRef={rootRef}
         onShadow={onShadow}
+        vialLook={vialLook}
       />
 
       <OrbitControls

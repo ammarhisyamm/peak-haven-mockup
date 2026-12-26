@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type DependencyList, type MutableRefObject, type ReactNode } from 'react';
+import { useContext, useEffect, useMemo, useRef, useState, type DependencyList, type MutableRefObject, type ReactNode } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
 import {
@@ -25,6 +25,7 @@ import {
 } from '../constants/presets';
 import { buildDieline, sliceDielineTexture } from '../lib/dieline';
 import { applyCoat, depthTexture, makeAluminium, makeGlass, ribbedTexture, shadeEdges } from '../lib/materials';
+import { PhotoMode, VialLook } from '../lib/photoMode';
 import { nasalGeometries, vialGeometries } from '../lib/vialGeometry';
 import { WALL_SLOTS, flapGeometry, lidGeometry, roundedRect, trayGeometry, wallsGeometry } from '../lib/boxGeometry';
 import { getFluteTexture, getGrainTextures } from '../lib/paperTexture';
@@ -427,6 +428,11 @@ function PanelBox({
     });
     applyInterior(interior, finish);
     applyInterior(edge, finish);
+    // Where board and print lie in one plane, the print is what shows.
+    for (const m of [interior, edge]) {
+      m.polygonOffset = true;
+      m.polygonOffsetFactor = m.polygonOffsetUnits = 1;
+    }
     if (corrugated) {
       edge.map = getFluteTexture();
       edge.bumpMap = null;
@@ -597,6 +603,8 @@ function BottleMesh({
   // artwork's aspect ratio so images aren't stretched; wide artwork wraps further round the bottle.
   const band = labelBand(kind, r, H);
   const fullWrap = Math.PI * 2 * FULL_WRAP;
+  const photo = useContext(PhotoMode);
+  const blankGeometry = useDisposable(() => new THREE.CylinderGeometry(r * 1.002, r * 1.002, band.height, 128, 1, true, -fullWrap / 2, fullWrap), [r, band.height, fullWrap]);
   const labelAspect = textureAspect(labelTexture);
   const label = labelAspect === null ? { arc: fullWrap, height: band.height } : labelFit(labelAspect, r, band.height, fullWrap);
   const labelGeometry = useDisposable(
@@ -690,7 +698,11 @@ function BottleMesh({
     () => shadeEdges(new THREE.MeshPhysicalMaterial({ roughness: 0.42, clearcoat: 0.25, clearcoatRoughness: 0.45, vertexColors: true }), 0.4),
     [],
   );
-  plasticMaterial.color.set(capColor ?? '#ecebe8');
+  const look = useContext(VialLook);
+  plasticMaterial.color.set(look?.cap ?? capColor ?? '#ecebe8');
+  aluminiumMaterial.color.set(look?.metal ? look.cap : '#eceef0');
+  liquidMaterial.color.set(look?.liquid ?? '#d3dde3');
+  liquidMaterial.opacity = look?.liquid ? 0.8 : 0.2;
   const rubberMaterial = useDisposable(() => new THREE.MeshPhysicalMaterial({ color: '#4a4d52', roughness: 0.8 }), []);
   const accentMaterials: Record<CapAccent, THREE.Material> = {
     cap: capMaterial,
@@ -698,7 +710,7 @@ function BottleMesh({
     glass: glassMaterial,
     liquid: liquidMaterial,
     metal: aluminiumMaterial,
-    plastic: plasticMaterial,
+    plastic: look?.metal ? aluminiumMaterial : plasticMaterial,
     rubber: rubberMaterial,
   };
 
@@ -713,6 +725,7 @@ function BottleMesh({
   return (
     <group>
       {!isVial && <mesh geometry={bodyGeometry} material={bodyMaterial} />}
+      {isVial && photo && <mesh geometry={blankGeometry} material={bodyMaterial} position={[0, band.centerY, 0]} />}
       {showLabel && (
         <mesh
           geometry={labelGeometry}

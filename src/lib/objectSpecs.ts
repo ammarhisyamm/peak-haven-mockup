@@ -84,6 +84,7 @@ export type MatName =
   | 'trim'
   | 'art'
   | 'artBack'
+  | 'band'
   | 'interior'
   | 'glass'
   | 'glassGreen'
@@ -316,7 +317,7 @@ export const LATHE_SPECS: Record<LatheKind, LatheSpec> = {
   },
   candle: {
     parts: [
-      { pts: [[0, 0.04], [0.92, 0.04], [0.92, 0.82], [0, 0.82]], mat: 'wax' },
+      { pts: [[0, 0.04], [0.945, 0.04], [0.945, 0.82], [0, 0.82]], mat: 'wax' },
       { pts: [[0, 0], [0.95, 0], [1, 0.03], [1, 1], [0.95, 1], [0.95, 0.04], [0, 0.04]], mat: 'glass' },
     ],
     label: { y0: 0.24, y1: 0.7, r0: 1, r1: 1, wrap: 'aspect' },

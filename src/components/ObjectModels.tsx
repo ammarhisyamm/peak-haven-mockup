@@ -1,4 +1,4 @@
-import { Suspense, useEffect, useMemo, useRef, type MutableRefObject } from 'react';
+import { Suspense, useContext, useEffect, useMemo, useRef, type MutableRefObject } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 import { FINISHES, type FinishId } from '../constants/presets';
@@ -13,10 +13,12 @@ import {
   type CompositeKind,
   type GarmentKind,
   type LatheKind,
+  type LatheSpec,
   type MatName,
   type ObjectKind,
 } from '../lib/objectSpecs';
 import { applyCoat, makeGlass } from '../lib/materials';
+import { PhotoMode } from '../lib/photoMode';
 import { mergeGeometries, mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { lidGeometry, wallsGeometry } from '../lib/boxGeometry';
 import { facets, filmBase, filmSide, prism, revolve, roundCorners, sideProfile, softBox, tube } from '../lib/objectGeometry';
@@ -50,6 +52,8 @@ interface BuildContext {
   /** Width / height of the front and back artwork (null when there is none). */
   frontAspect: number | null;
   backAspect: number | null;
+  /** In a studio photo, see-through products carry a blank label of the largest size under the design. */
+  photo?: boolean;
 }
 
 const EPS = 0.0015;
@@ -249,21 +253,33 @@ function wrapLabel(profile: THREE.Vector2[], arc: number): THREE.BufferGeometry 
   return g;
 }
 
+const GLASS_MATS: ReadonlySet<MatName> = new Set<MatName>(['glass', 'clear', 'glassGreen', 'glassAmber']);
+
+/** Outlines of the solid parts of a revolved product. */
+function lathWalls(spec: LatheSpec, r: number, h: number): [number, number][][] {
+  return spec.parts
+    .filter((p) => p.mat !== 'liquid' && p.mat !== 'wax')
+    .map((p) => roundCorners(p.pts.map(([x, y]) => [x * r, y * h]), (p.round ?? PART_ROUND[p.mat] ?? 0.05) * r));
+}
+
 function buildLathe(kind: LatheKind, w: number, h: number, ctx: BuildContext): MeshDesc[] {
   const spec = LATHE_SPECS[kind];
   const r = w / 2;
   const out: MeshDesc[] = spec.parts.map((p) => ({
     geometry: revolve(p.pts.map(([x, y]) => [x * r, y * h]), (p.round ?? PART_ROUND[p.mat] ?? 0.05) * r, p.ribs),
     mat: p.mat,
-    renderOrder: p.mat === 'liquid' || p.mat === 'wax' ? 1 : ['glass', 'clear', 'glassGreen', 'glassAmber'].includes(p.mat) ? 2 : 0,
+    renderOrder: p.mat === 'liquid' || p.mat === 'wax' ? 1 : GLASS_MATS.has(p.mat) ? 2 : 0,
   }));
 
   const label = spec.label;
+  if (label && ctx.photo && (label.always || spec.parts.some((p) => GLASS_MATS.has(p.mat)))) {
+    const walls = lathWalls(spec, r, h);
+    const blank = wrapLabel(labelProfile(walls, label.y0 * h, label.y1 * h), Math.PI * 2);
+    out.push({ geometry: blank.scale(0.998, 1, 0.998), mat: 'band' });
+  }
   if (label && (label.always || ctx.frontAspect !== null)) {
     // Follow the real wall, so the label neither sinks into it nor floats.
-    const walls = spec.parts
-      .filter((p) => p.mat !== 'liquid' && p.mat !== 'wax')
-      .map((p) => roundCorners(p.pts.map(([x, y]) => [x * r, y * h]), (p.round ?? PART_ROUND[p.mat] ?? 0.05) * r));
+    const walls = lathWalls(spec, r, h);
     let y0 = label.y0 * h;
     let y1 = label.y1 * h;
     let arc = Math.PI * 2;
@@ -738,7 +754,12 @@ function buildBook(w: number, h: number, d: number, _ctx: BuildContext, kind: 'b
   out.push({ geometry: box(w, h, ct), mat: 'body', position: [0, h / 2, d / 2 - ct / 2] });
   out.push({ geometry: box(w, h, ct), mat: 'body', position: [0, h / 2, -d / 2 + ct / 2] });
   if (kind !== 'notebook') out.push({ geometry: softBox(ct * 1.6, h, d, d * 0.12), mat: 'body', position: [-w / 2 - ct * 0.1, h / 2, 0] });
-  out.push({ geometry: box(w - ct - inset, h - 2 * inset, d - 2 * ct), mat: 'paper', position: [ct / 2 - inset / 2, h / 2, 0] });
+  // The open side of the pages leans in a little: seen exactly edge-on it would flicker through the cover.
+  const pages = box(w - ct - inset, h - 2 * inset, d - 2 * ct);
+  const at = pages.attributes.position;
+  for (let i = 0; i < at.count; i++) if (at.getX(i) > 0 && at.getZ(i) > 0) at.setX(i, at.getX(i) - Math.min(d * 0.25, w * 0.04));
+  pages.computeVertexNormals();
+  out.push({ geometry: pages, mat: 'paper', position: [ct / 2 - inset / 2, h / 2, 0] });
   printedFace(out, w, h, [0, h / 2, d / 2 + EPS * 2]);
   printedFace(out, w, h, [0, h / 2, -d / 2 - EPS * 2], [0, Math.PI, 0], true);
   if (kind === 'notebook') {
@@ -1056,6 +1077,7 @@ function buildComposite(kind: CompositeKind, w: number, h: number, d: number, ct
       const pr = Math.min(w, d) * 0.36;
       add(revolve([[0, 0], [pr, 0], [pr, h * 0.44], [0, h * 0.44]], pr * 0.2), 'body', [0, h * 0.032, 0]);
       add(revolve([[0, h * 0.44], [pr * 1.03, h * 0.44], [pr * 1.03, h * 0.66], [0, h * 0.66]], pr * 0.06), 'gold', [0, h * 0.032, 0]);
+      if (ctx.photo) add(artPlane(w * 0.8, h * 0.5), 'band', [0, h * 0.5, d / 2 + EPS / 2]);
       if (ctx.frontAspect !== null) {
         const [pw, ph] = fit(w * 0.8, h * 0.5, ctx.frontAspect);
         add(artPlane(pw, ph), 'art', [0, h * 0.5, d / 2 + EPS], undefined, 3);
@@ -1121,6 +1143,7 @@ function buildComposite(kind: CompositeKind, w: number, h: number, d: number, ct
       add(cyl(w * 0.012, w * 0.012, bodyH * 0.8, 10), 'white', [0, bodyH * 0.56, 0]);
       add(revolve([[0, bodyH], [w * 0.17, bodyH], [w * 0.17, bodyH + h * 0.05], [0, bodyH + h * 0.05]], w * 0.015), 'gold');
       add(softBox(w * 0.46, h * 0.25, d * 0.72, w * 0.03), 'cap', [0, bodyH + h * 0.05 + h * 0.125, 0]);
+      if (ctx.photo) add(artPlane(w * 0.7, bodyH * 0.55), 'band', [0, bodyH * 0.5, d / 2 + EPS / 2]);
       if (ctx.frontAspect !== null) {
         const [pw, ph] = fit(w * 0.7, bodyH * 0.55, ctx.frontAspect);
         add(artPlane(pw, ph), 'art', [0, bodyH * 0.5, d / 2 + EPS], undefined, 3);
@@ -1248,6 +1271,7 @@ function buildComposite(kind: CompositeKind, w: number, h: number, d: number, ct
       add(upright(roundedRectShape(w * 0.97, d * 0.97, w * 0.12), bodyH), 'clear', [0, 0, 0], undefined, 2);
       add(upright(roundedRectShape(w * 0.9, d * 0.9, w * 0.1), bodyH * 0.62), 'interior', [0, 0.002, 0], undefined, 1);
       add(upright(roundedRectShape(w, d, w * 0.13), lidH), 'body', [0, h - lidH, 0]);
+      if (ctx.photo) add(artPlane(w * 0.8, bodyH * 0.78), 'band', [0, bodyH * 0.41, d * 0.485 + EPS / 2]);
       if (ctx.frontAspect !== null) {
         const [pw, ph] = fit(w * 0.8, bodyH * 0.78, ctx.frontAspect);
         add(artPlane(pw, ph), 'art', [0, bodyH * 0.41, d * 0.485 + EPS], undefined, 3);
@@ -1554,6 +1578,7 @@ function makeMaterials(): Materials {
     trim: std({ side: THREE.DoubleSide }),
     art: std({ side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }),
     artBack: std({ side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }),
+    band: std({ side: THREE.DoubleSide }),
     interior: std({ color: '#ece9e2', roughness: 0.9, side: THREE.DoubleSide }),
     glass: makeGlass('#f4f9fc', 0.07),
     glassGreen: makeGlass('#183c22', 0.8),
@@ -1693,11 +1718,12 @@ function BuiltObject({
   const back = textures.back;
   const frontAspect = textureAspect(front);
   const backAspect = textureAspect(back);
+  const photo = useContext(PhotoMode);
   const fabric = isGarment(kind) || kind === 'hat' || kind === 'tote-bag';
 
   const meshes = useMemo(
-    () => buildObject(kind, w, h, d, { frontAspect, backAspect }),
-    [kind, w, h, d, frontAspect, backAspect],
+    () => buildObject(kind, w, h, d, { frontAspect, backAspect, photo }),
+    [kind, w, h, d, frontAspect, backAspect, photo],
   );
   useEffect(() => () => meshes.forEach((m) => m.geometry.dispose()), [meshes]);
 
@@ -1709,6 +1735,7 @@ function BuiltObject({
     setSurface(materials.trim, null, new THREE.Color(baseColor).multiplyScalar(0.8).getStyle(), finish, fabric);
     setSurface(materials.art, front ?? null, baseColor, finish, fabric);
     setSurface(materials.artBack, back ?? null, baseColor, finish, fabric);
+    setSurface(materials.band, null, baseColor, finish, fabric);
     if (kind === 'pouch' || kind === 'chip-bag') {
       // Laminated film: always some sheen, so folds and the full belly catch the softboxes.
       for (const m of [materials.art, materials.artBack]) {

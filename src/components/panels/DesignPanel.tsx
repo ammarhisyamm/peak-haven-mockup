@@ -79,6 +79,7 @@ export default function DesignPanel({
   onPlacement,
   designed,
   onDesign,
+  photo,
 }: {
   preset: PackagingPreset;
   artwork: ArtworkMap;
@@ -98,6 +99,8 @@ export default function DesignPanel({
   /** The artwork on show was made in the label editor. */
   designed: boolean;
   onDesign: () => void;
+  /** Shown as a studio photo, which has no finishes. */
+  photo: boolean;
 }) {
   const [facesOpen, setFacesOpen] = useState(false);
   const [hexDraft, setHexDraft] = useState<string | null>(null);
@@ -236,9 +239,9 @@ export default function DesignPanel({
         </Section>
       )}
 
-      <Section title="Material" summary={preset.photo ? 'Paper' : FINISHES[finish].label}>
+      <Section title="Material" summary={photo ? 'Paper' : FINISHES[finish].label}>
         <div className="space-y-2.5">
-          {!preset.photo && <Field label="Finish">
+          {!photo && <Field label="Finish">
             <Select value={finish} onValueChange={(v) => onFinish(v as FinishId)}>
               <SelectTrigger
                 aria-label="Finish"
