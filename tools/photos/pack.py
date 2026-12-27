@@ -112,6 +112,19 @@ def straight(layers):
         layers[k] = v + near * ((pad[:, 2 * n + 1:] - pad[:, :-2 * n - 1]) / (2 * n + 1) - v)
 
 
+def clean_sides(layers, mask):
+    """The sides of the carton run straight up; without the noise of the render they stay one clean line."""
+    rows = np.flatnonzero(mask.max(axis=1) > .99)
+    inside = np.flatnonzero(mask[rows[len(rows) // 2]] > .5)
+    top, end = rows[0] + 6, rows[-1] - 6
+    for x in (inside[0], inside[-1]):
+        for v in (mask, *layers.values()):
+            strip = v[top:end, x - 3:x + 4]
+            pad = np.cumsum(np.pad(strip, ((21, 20), (0, 0)), 'edge'), axis=0)
+            pad = np.vstack([np.zeros((1, pad.shape[1])), pad])
+            v[top:end, x - 3:x + 4] = (pad[41:] - pad[:-41])[:len(strip)] / 41
+
+
 def save(v, name, limit, quality=95):
     q = np.sqrt(np.clip(v / limit, 0, 1)) * 255
     q = np.where(q > .4, q + rng.uniform(-.7, .7, q.shape), q)
@@ -130,6 +143,8 @@ for item in sys.argv[4:]:
             save(empty[k], f'{room}-plate-{k}', LIMITS[k], 100)
         continue
     layers, mask = split(room, item), np.clip(load(f'{sys.argv[1]}/{room}-{item}-m.exr')[..., 0], 0, 1)
+    if item == 'carton':
+        clean_sides(layers, mask)
     for k, v in layers.items():
         save(v, f'{room}-{item}-{k}', LIMITS[k])
     save(mask, f'{room}-{item}-mask', 1)
