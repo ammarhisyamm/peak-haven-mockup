@@ -39,7 +39,11 @@ uniform vec2 part;
 /** Past the edge of the photo the empty wall and table simply go on, softer and softer. */
 float share(sampler2D map, vec2 at, int i) {
   vec2 past = max(max(-at, at - 1.0), 0.0);
-  float v = texture2D(map, clamp(at, 0.004, 0.996), clamp((past.x + past.y) * 40.0, 0.0, 5.0)).r;
+  vec2 edge = clamp(at, 0.004, 0.996);
+  float soft = clamp((past.x + past.y) * 40.0, 0.0, 5.0);
+  float v = texture2D(map, edge, soft).r;
+  // A shadow that leaves the photo on one side fades out: the other side shows the room without it.
+  if (past.x > 0.0) v = mix(v, max(v, texture2D(map, vec2(1.0 - edge.x, edge.y), soft).r), 0.8 * smoothstep(0.0, 0.45, past.x));
   return v * v * limits[i];
 }
 
