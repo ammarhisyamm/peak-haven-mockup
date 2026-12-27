@@ -10,7 +10,7 @@ import {
 import type { LayoutId } from '../constants/layouts';
 import { DEFAULT_PLACEMENT, type Placement } from '../lib/artPlacement';
 import type { LabelDesign } from '../lib/label/model';
-import type { PhotoColors } from '../lib/photo';
+import type { CropId, PhotoColors, PhotoSet } from '../lib/photo';
 import { NEUTRAL_COLOR, type ColorAdjust } from '../lib/colorAdjust';
 
 /** Everything that defines a mockup design. Changes to it are undoable. */
@@ -33,6 +33,10 @@ export interface EditorDoc {
   label?: LabelDesign | null;
   /** Colors of a studio photo; its own ones when unset. */
   photo?: PhotoColors | null;
+  /** Room, bottles and arrangement of a studio photo; those of the preset when unset. */
+  photoSet?: PhotoSet | null;
+  /** Shape of a studio photo; the whole width when unset. */
+  crop?: CropId;
   /** A studio photo from the front, or the 3D model. Products start in 3D and studio photos as a photo when unset. */
   view?: 'photo' | '3d';
 }

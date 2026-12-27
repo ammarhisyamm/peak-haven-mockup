@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { printSize } from './photo';
 import { FULL_WRAP, labelBand } from './shapes';
 import type { BoxDimensions, BottlePreset, FaceKey, PackagingPreset } from '../constants/presets';
 
@@ -139,6 +140,10 @@ export function buildDieline(preset: PackagingPreset): Dieline {
   }
   if (preset.category === 'bottle') {
     const { diameter, height } = preset.dimensions;
+    if (preset.mix && (preset.mix.bottles[0].kind === 'carton' || preset.mix.bottles[0].kind === 'pills')) {
+      const { w, h } = printSize(preset.mix.bottles[0].kind);
+      return { width: w + 2 * MARGIN, height: h + 2 * MARGIN, panels: [{ face: 'front', x: MARGIN, y: MARGIN, w, h }], shapes: [{ points: rect(MARGIN, MARGIN, w, h), name: 'label' }] };
+    }
     const label = labelRect(preset.kind, diameter, height, 'front', MARGIN, MARGIN);
     return {
       width: label.panel.w + 2 * MARGIN,

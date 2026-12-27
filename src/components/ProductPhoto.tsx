@@ -4,7 +4,7 @@ import * as THREE from 'three';
 import type { ArtworkMap, FinishId, PackagingPreset } from '../constants/presets';
 import type { Placement } from '../lib/artPlacement';
 import type { ColorAdjust } from '../lib/colorAdjust';
-import { LAYER_LIMITS, type PhotoColors } from '../lib/photo';
+import { FULL_ASPECT, LAYER_LIMITS, type PhotoColors } from '../lib/photo';
 import { FILM } from '../lib/photoFilm';
 import { PhotoMode } from '../lib/photoMode';
 import { PRODUCT_LAYERS, opensInPhoto, productPhotoUrl, type ProductShot } from '../lib/productPhotos';
@@ -34,10 +34,12 @@ uniform float limits[4];
 uniform vec3 wallColor, tableColor;
 uniform float light;
 uniform vec2 middle, texel;
-uniform float part;
+uniform vec2 part;
 
+/** Past the edge of the photo the empty wall and table simply go on, softer and softer. */
 float share(sampler2D map, vec2 at, int i) {
-  float v = texture2D(map, at).r;
+  vec2 past = max(max(-at, at - 1.0), 0.0);
+  float v = texture2D(map, clamp(at, 0.004, 0.996), clamp((past.x + past.y) * 40.0, 0.0, 5.0)).r;
   return v * v * limits[i];
 }
 
@@ -194,6 +196,7 @@ interface ProductPhotoContentProps {
 
 function ProductPhotoContent({ preset, shot, artwork, finish, baseColor, labelShift, color, placement, colors, light, viewRef, onReady }: ProductPhotoContentProps) {
   const invalidate = useThree((s) => s.invalidate);
+  const stage = useThree((s) => s.size.width / s.size.height);
   const pictures = usePictures(PRODUCT_LAYERS.map((layer) => productPhotoUrl(preset.id, layer)));
   const loaded = useSceneTextures(artwork, preset, placement.dieline);
   const adjusted = useAdjustedTextures(loaded, color);
@@ -236,7 +239,7 @@ function ProductPhotoContent({ preset, shot, artwork, finish, baseColor, labelSh
           light: { value: 1 },
           middle: { value: new THREE.Vector2(0.5, 0.5) },
           texel: { value: new THREE.Vector2() },
-          part: { value: 1 },
+          part: { value: new THREE.Vector2(1, 1) },
         },
       }),
     [targets],
@@ -283,12 +286,15 @@ function ProductPhotoContent({ preset, shot, artwork, finish, baseColor, labelSh
 
     const { x, y, zoom } = viewRef.current;
     const u = material.uniforms;
-    u.middle.value.set(x, y);
-    u.part.value = 1 / zoom;
+    // The picture is as high as the photo, or as wide where the stage is narrower; the room goes on around it.
+    const more = Math.max(1, shot.aspect / stage);
+    const wide = buffer.x / buffer.y / shot.aspect;
+    u.middle.value.set(0.5 + ((x - 0.5) * more * stage) / shot.aspect, 0.5 + (y - 0.5) * more);
+    u.part.value.set((more * wide) / zoom, more / zoom);
     u.texel.value.set(1 / w, 1 / h);
     const [cx, cy, height] = shot.view;
-    const [mx, my] = [cx + (x - 0.5) * height * shot.aspect, cy + (y - 0.5) * height];
-    const [hx, hy] = [(height * shot.aspect) / zoom / 2, height / zoom / 2];
+    const [mx, my] = [cx + (x - 0.5) * height * more * stage, cy + (y - 0.5) * height * more];
+    const [hx, hy] = [(height * more * buffer.x) / buffer.y / zoom / 2, (height * more) / zoom / 2];
     // Everything stands about 24 away; a short range keeps folded board from flickering through its cover.
     const near = 12;
     camera.projectionMatrix.makePerspective((mx - hx) * near, (mx + hx) * near, (my + hy) * near, (my - hy) * near, near, 50);
@@ -345,6 +351,8 @@ function ProductPhotoContent({ preset, shot, artwork, finish, baseColor, labelSh
 }
 
 export interface ProductPhotoProps extends Omit<ProductPhotoContentProps, 'viewRef' | 'onReady'> {
+  /** Shape of the picture; null fills the stage. */
+  aspect: number | null;
   panMode: boolean;
   /** Set for round products, whose label can be turned. */
   onLabelShift?: (degrees: number) => void;
@@ -354,10 +362,9 @@ export interface ProductPhotoProps extends Omit<ProductPhotoContentProps, 'viewR
  * A studio photo of any product in the library. The light comes from a Blender render (tools/photos/product.py); the
  * product's colors and designs are drawn live by its 3D model, from where the camera stood.
  */
-const ProductPhoto = forwardRef<SceneViewportHandle, ProductPhotoProps>(function ProductPhoto({ panMode, onLabelShift, ...props }, ref) {
-  const { aspect } = props.shot;
+const ProductPhoto = forwardRef<SceneViewportHandle, ProductPhotoProps>(function ProductPhoto({ aspect, panMode, onLabelShift, ...props }, ref) {
   return (
-    <PhotoStage ref={ref} photoKey={props.preset.id} aspect={aspect} panMode={panMode} turn={onLabelShift && { value: props.labelShift, perWidth: 180 * aspect, onChange: onLabelShift }}>
+    <PhotoStage ref={ref} photoKey={`${props.preset.id}:${aspect}`} aspect={aspect} wide={FULL_ASPECT} roomy panMode={panMode} turn={onLabelShift && { value: props.labelShift, perWidth: (stage) => 180 * stage, onChange: onLabelShift }}>
       {(stage) => <ProductPhotoContent key={props.preset.id} {...props} {...stage} />}
     </PhotoStage>
   );

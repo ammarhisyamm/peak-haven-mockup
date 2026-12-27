@@ -2,7 +2,7 @@
  * Packaging preset catalogue. All dimensions are in millimeters.
  */
 
-import type { PhotoId } from '../lib/photo';
+import { BOTTLES, PHOTO_SETS, bottleSize, type Arrange, type Bottle, type PhotoId } from '../lib/photo';
 import { LATHE_SPECS, isOpenable, objectBoundsMm, type ObjectKind } from '../lib/objectSpecs';
 
 export type PackagingCategory = 'box' | 'bottle' | 'set' | 'label' | 'object';
@@ -62,6 +62,8 @@ export interface BottlePreset extends PresetBase {
   count?: number;
   /** The row stands close together with the largest in the middle; `sprays` adds a nasal spray at both ends. */
   hero?: { sprays: boolean };
+  /** The bottles of a studio photo, which can all be different. */
+  mix?: { bottles: Bottle[]; arrange: Arrange };
 }
 
 export interface LabelPreset extends PresetBase {
@@ -353,38 +355,30 @@ const OBJECT_PRESETS: ObjectPreset[] = [
 /** Scene scale: 1 Three.js world unit = 50 mm. */
 export const MM_PER_UNIT = 50;
 
-/** Studio photos of the 10 ml vial. */
-const photo = (id: string, shot: PhotoId, name: string, description: string, count?: number): BottlePreset => ({
+/** A studio photo; its bottles can be changed. */
+const photo = (id: string, shot: PhotoId, name: string, description: string): BottlePreset => ({
   id,
   name,
   description,
   group: 'Studio photos',
-  type: 'Photo Vial',
+  type: 'Photo Vial Bottle',
   category: 'bottle',
   kind: 'vial',
   dimensions: { diameter: 24, height: 58 },
   photo: shot,
   defaultColor: '#ffffff',
-  ...(count && { count }),
+  ...(PHOTO_SETS[shot].bottles.length > 1 && { count: PHOTO_SETS[shot].bottles.length }),
 });
 
 export const PRESETS: PackagingPreset[] = [
-  photo('PH1', 'solo', 'Vial, metal cap', 'Photo of a glass vial on a glossy table'),
+  photo('PH1', 'solo', 'One vial', 'Photo of a glass vial on a seamless light background'),
+  photo('PH6', 'front', 'Three vials, middle in front', 'Photo of three vials, the middle one closer'),
+  photo('PH7', 'five', 'Five vials in a row', 'Photo of five vials on a matte table, each with its own label'),
+  photo('PH8', 'mix', 'Mixed bottles', 'Photo of five different bottles: vials, dropper, nasal spray and capsules'),
   photo('PH2', 'ledge', 'Vial on a ledge', 'Photo of a vial with a flip cap at the edge of a table'),
-  photo('PH3', 'duo', 'Two vials', 'Photo of two vials, each with its own label', 2),
-  {
-    id: 'PH4',
-    name: 'Carton and vial',
-    description: 'Photo of a vial next to its carton',
-    group: 'Studio photos',
-    type: 'Photo Vial Set',
-    category: 'set',
-    kind: 'vial-set',
-    dimensions: { box: { width: 32, height: 80, depth: 32 }, vial: { diameter: 24, height: 58 } },
-    photo: 'carton',
-    defaultColor: '#ffffff',
-  },
-  photo('PH5', 'trio', 'Three vials', 'Photo of three vials, each with its own label', 3),
+  photo('PH3', 'duo', 'Two vials', 'Photo of two vials on a glossy table, each with its own label'),
+  photo('PH4', 'carton', 'Vial and carton', 'Photo of a vial next to its carton'),
+  photo('PH5', 'trio', 'Three vials', 'Photo of three vials on a glossy table, each with its own label'),
 
   // Boxes (folded tuck-end & mailer)
   {
@@ -640,6 +634,35 @@ export function getPreset(id: string): PackagingPreset {
 /** A user-entered size that replaces a preset's dimensions (mm). Sets only resize the box, kits only the vials. */
 export type SizeOverride = BoxDimensions | CylinderDimensions;
 
+/** The 3D model of a studio photo: its own bottles in a row. */
+export function mixPreset(preset: BottlePreset, bottles: Bottle[], arrange: Arrange): BottlePreset {
+  const first = BOTTLES[bottles[0].kind].sprite;
+  return {
+    ...preset,
+    photo: undefined,
+    kind: first === 'dropper' || first === 'nasal' ? first : first === 'pills' ? 'jar' : 'vial',
+    dimensions: bottleSize(bottles[0].kind),
+    count: bottles.length > 1 ? bottles.length : undefined,
+    mix: { bottles, arrange },
+  };
+}
+
+/** Where the bottles of a mix stand in 3D, in mm. */
+export function mixLayout({ bottles, arrange }: NonNullable<BottlePreset['mix']>): { x: number; z: number; diameter: number; height: number }[] {
+  const middle = (bottles.length - 1) / 2;
+  let edge = 0;
+  const items = bottles.map(({ kind }, i) => {
+    const { diameter, height } = bottleSize(kind);
+    const x = i ? edge + (arrange === 'group' ? -3 : 9) + diameter / 2 : 0;
+    edge = x + diameter / 2;
+    const back = arrange === 'group' ? Math.abs(i - (bottles.length === 2 ? 0 : middle)) * -24 : 0;
+    return { x, z: back, diameter, height };
+  });
+  const [left, right] = [items[0].x - items[0].diameter / 2, edge];
+  const depth = Math.min(...items.map((p) => p.z)) / 2;
+  return items.map((p) => ({ ...p, x: p.x - (left + right) / 2, z: p.z - depth }));
+}
+
 /** The preset with its dimensions replaced by a custom size, when one is set. */
 export function resolvePreset(preset: PackagingPreset, size: SizeOverride | null): PackagingPreset {
   if (!size || preset.photo) return preset;
@@ -677,6 +700,7 @@ function fmt(mm: number, unit: Unit): string {
 /** Human-readable dimension string, e.g. "25 × 50 × 25 mm" or "Ø22 × 48 mm". */
 export function formatDimensions(preset: PackagingPreset, unit: Unit = 'mm'): string {
   if (preset.category === 'bottle') {
+    if (preset.mix && preset.count) return `${preset.count} bottles`;
     const { diameter, height } = preset.dimensions;
     return `${preset.count ? `${preset.count} × ` : ''}Ø${fmt(diameter, unit)} × ${fmt(height, unit)} ${unit}`;
   }
@@ -723,6 +747,12 @@ const ROW_FACES: RowFace[] = ['front2', 'front3', 'front4', 'front5', 'front6', 
 export function rowFaces(preset: PackagingPreset): (RowFace | 'front' | 'label')[] {
   const count = preset.category === 'bottle' ? preset.count : preset.kind === 'vial-gift' || preset.kind === 'vial-window' ? preset.count : 0;
   return count ? [preset.category === 'set' ? 'label' : 'front', ...ROW_FACES.slice(0, count - 1)] : [];
+}
+
+/** What a design upload for one product of a line is called. */
+export function rowName(preset: PackagingPreset, index: number): string {
+  const kind = preset.category === 'bottle' && preset.mix?.bottles[index]?.kind;
+  return kind ? `${index + 1}. ${BOTTLES[kind].name}` : `Vial ${index + 1} label`;
 }
 
 /** Three.js BoxGeometry material order: [+X, -X, +Y, -Y, +Z, -Z]. */
@@ -838,6 +868,11 @@ export function presetBoundsMm(preset: PackagingPreset): [number, number, number
     return objectBoundsMm(preset.kind, width, height, depth);
   }
   if (preset.category === 'bottle') {
+    if (preset.mix) {
+      const items = mixLayout(preset.mix);
+      const reach = (of: (p: (typeof items)[number]) => number) => Math.max(...items.map(of));
+      return [reach((p) => Math.abs(p.x) + p.diameter / 2) * 2, reach((p) => p.height), reach((p) => Math.abs(p.z) + p.diameter / 2) * 2];
+    }
     const { diameter, height } = preset.dimensions;
     const n = preset.count ?? 1;
     if (preset.hero) {

@@ -1,46 +1,27 @@
-import { CAP_COLORS, LIQUID_COLORS, PHOTO_LOOKS, type PhotoColors } from '../../lib/photo';
+import { CAP_COLORS, LIQUID_COLORS, PHOTO_LOOKS, ROOMS, ROOM_IDS, roomThumbUrl, type PhotoColors, type PhotoSet } from '../../lib/photo';
 import type { ViewSettings } from '../../state/settings';
-import { RangeField, Section } from '../ui/controls';
-
-/** Preset colors, and a field for any other one. */
-function ColorRow({ label, value, options, onChange, clear }: { label: string; value: string | null; options: string[]; onChange: (color: string | null) => void; clear?: string }) {
-  const custom = value !== null && !options.includes(value);
-  const ring = (on: boolean) => (on ? 'ring-2 ring-ring ring-offset-2 ring-offset-background' : 'ring-1 ring-border hover:ring-input');
-  return (
-    <div>
-      <p className="mb-2 text-[15px] text-foreground">{label}</p>
-      <div className="flex flex-wrap gap-2.5">
-        {clear && (
-          <button type="button" onClick={() => onChange(null)} aria-pressed={value === null} className={`h-10 rounded-full bg-card px-4 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring ${ring(value === null)}`}>
-            {clear}
-          </button>
-        )}
-        {options.map((color) => (
-          <button
-            key={color}
-            type="button"
-            onClick={() => onChange(color)}
-            aria-label={`${label} ${color}`}
-            aria-pressed={value === color}
-            className={`size-10 rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring ${ring(value === color)}`}
-            style={{ background: color }}
-          />
-        ))}
-        <label title="Any color" className={`relative size-10 cursor-pointer rounded-full focus-within:ring-2 focus-within:ring-ring ${ring(custom)}`} style={{ background: custom ? value : 'conic-gradient(#f66,#fc5,#6d6,#5cf,#76f,#f6c,#f66)' }}>
-          <input type="color" value={value ?? '#ffffff'} onChange={(e) => onChange(e.target.value)} aria-label={`${label}, any color`} className="absolute inset-0 size-full cursor-pointer opacity-0" />
-        </label>
-      </div>
-    </div>
-  );
-}
+import { ColorRow, RangeField, Section } from '../ui/controls';
 
 /** The set of a studio photo: colors of the wall, the table, the cap and the liquid, and the light. */
-export default function PhotoPanel({ scene, colors, onColors, settings, onChange }: { scene: 'vials' | 'stand' | 'top' | 'hang'; colors: PhotoColors; onColors: (patch: Partial<PhotoColors>) => void; settings: ViewSettings; onChange: (patch: Partial<ViewSettings>) => void }) {
+export default function PhotoPanel({ scene, set, onSet, colors, onColors, settings, onChange }: { scene: 'vials' | 'stand' | 'top' | 'hang'; set: PhotoSet | null; onSet: (patch: Partial<PhotoSet>) => void; colors: PhotoColors; onColors: (patch: Partial<PhotoColors>) => void; settings: ViewSettings; onChange: (patch: Partial<ViewSettings>) => void }) {
   // Seen from above there is only the table, and on the wall only the wall.
   const parts = (['wall', 'table'] as const).filter((part) => (part === 'wall' ? scene !== 'top' : scene !== 'hang'));
   const look = PHOTO_LOOKS.find((l) => parts.every((part) => l[part] === colors[part]));
   return (
     <div>
+      {set && (
+        <Section title="Room" summary={ROOMS[set.room].name}>
+          <div className="grid grid-cols-2 gap-2">
+            {ROOM_IDS.map((room) => (
+              <button key={room} type="button" onClick={() => onSet({ room })} aria-pressed={room === set.room} className="group rounded-lg text-left outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                <img src={roomThumbUrl(room)} alt="" className={`aspect-3/2 w-full rounded-lg border object-cover ${room === set.room ? 'border-ring ring-2 ring-ring/30' : 'border-border group-hover:border-input'}`} />
+                <span className="mt-1 block text-[13px] text-foreground/85">{ROOMS[room].name}</span>
+              </button>
+            ))}
+          </div>
+        </Section>
+      )}
+
       <Section title="Background" summary={look?.name ?? 'Custom'}>
         <div className="grid grid-cols-4 gap-2">
           {PHOTO_LOOKS.map((l) => (

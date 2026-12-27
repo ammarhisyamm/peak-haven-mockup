@@ -12,6 +12,7 @@ import {
   giftLayout,
   heroLayout,
   kitLayout,
+  mixLayout,
   presetBoundsMm,
   rowFaces,
   windowLayout,
@@ -25,6 +26,7 @@ import {
 } from '../constants/presets';
 import { buildDieline, sliceDielineTexture } from '../lib/dieline';
 import { applyCoat, depthTexture, makeAluminium, makeGlass, ribbedTexture, shadeEdges } from '../lib/materials';
+import { BOTTLES, printSize } from '../lib/photo';
 import { PhotoMode, VialLook } from '../lib/photoMode';
 import { nasalGeometries, vialGeometries } from '../lib/vialGeometry';
 import { WALL_SLOTS, flapGeometry, lidGeometry, roundedRect, trayGeometry, wallsGeometry } from '../lib/boxGeometry';
@@ -291,7 +293,15 @@ function printSurfaces(preset: PackagingPreset, textures: TextureMap): Surfaces 
     out.inside = { aspect: (width - 2 * GIFT_INSET) / (depth - 2 * GIFT_INSET), safe: [0.2, 0.8, 0.14, 0.86] };
   }
   const row = rowFaces(preset);
-  if (row.length) {
+  if (preset.category === 'bottle' && preset.mix) {
+    preset.mix.bottles.forEach(({ kind }, i) => {
+      const face = row[i] ?? 'front';
+      const texture = textures[face];
+      if (!texture) return;
+      const { w, h } = printSize(kind);
+      out[face] = kind === 'carton' ? { aspect: w / h } : hasAlpha(texture) ? { aspect: w / h, safe: [0.33, 0.67, 0, 1] } : { aspect: textureAspect(texture) ?? 1, overlay: true };
+    });
+  } else if (row.length) {
     // Every label of a line-up has the size of the first.
     const { w, h } = buildDieline(preset).panels.find((p) => p.face === row[0])!;
     for (const face of row.slice(1)) {
@@ -827,6 +837,52 @@ function HeroRow({ preset, unitsPerMm: k, labelShift, ...surface }: SurfaceProps
   );
 }
 
+const CLOSED = { current: 0 };
+
+/** The bottles of a studio photo, which can all be different, each with its own label. */
+function MixRow({ preset, unitsPerMm: k, labelShift, placement, ...surface }: SurfaceProps & { preset: BottlePreset; unitsPerMm: number; labelShift: number; placement: Placement }) {
+  const look = useContext(VialLook);
+  const { mix } = preset;
+  const items = useMemo(
+    () =>
+      mixLayout(mix!).map((at, i) => {
+        const { kind, liquid } = mix!.bottles[i];
+        const { sprite } = BOTTLES[kind];
+        const model: BottlePreset = {
+          ...preset,
+          kind: sprite === 'nasal' ? 'nasal' : 'vial',
+          dimensions: { diameter: at.diameter, height: at.height },
+          count: undefined,
+          mix: undefined,
+        };
+        return { ...at, sprite, liquid, model };
+      }),
+    [preset, mix],
+  );
+  const faces = rowFaces(preset);
+  return (
+    <group>
+      {items.map(({ x, z, diameter, height, sprite, liquid, model }, i) => {
+        const face = faces[i] ?? 'front';
+        const own = { ...surface, textures: { front: surface.textures[face] } };
+        return (
+          <group key={i} position={[x * k, 0, z * k]}>
+            {sprite === 'carton' ? (
+              <PanelBox size={[diameter * k, height * k, diameter * k]} thickness={0.6 * k} openRef={CLOSED} {...own} />
+            ) : sprite === 'pills' || sprite === 'dropper' ? (
+              <ObjectMesh kind={sprite === 'pills' ? 'supplement-bottle' : 'amber-dropper'} size={[diameter * k, height * k, diameter * k]} openRef={CLOSED} placement={placement} {...own} />
+            ) : (
+              <VialLook.Provider value={look && { ...look, metal: sprite === 'metal', liquid: liquid === undefined ? look.liquid : liquid }}>
+                <BottleMesh key={sprite} preset={model} unitsPerMm={k} labelShift={labelShift} {...own} />
+              </VialLook.Provider>
+            )}
+          </group>
+        );
+      })}
+    </group>
+  );
+}
+
 /** Products side by side on a shallow arc, the middle one nearest the viewer, each with its own label. */
 function BottleRow({ preset, unitsPerMm, labelShift, ...surface }: SurfaceProps & { preset: BottlePreset; unitsPerMm: number; labelShift: number }) {
   const d = preset.dimensions.diameter * unitsPerMm;
@@ -1095,6 +1151,7 @@ export default function PackagingModel({ preset, textures, finish, baseColor, op
   // `key` remounts on preset change so all per-shape resources are released together.
   switch (preset.category) {
     case 'bottle':
+      if (preset.mix) return <MixRow key={preset.id} preset={preset} unitsPerMm={layout.unitsPerMm} labelShift={labelShift} placement={placement} {...surface} />;
       if (preset.hero) return <HeroRow key={preset.id} preset={preset} unitsPerMm={layout.unitsPerMm} labelShift={labelShift} {...surface} />;
       if (preset.count) return <BottleRow key={preset.id} preset={preset} unitsPerMm={layout.unitsPerMm} labelShift={labelShift} {...surface} />;
       return <BottleMesh key={preset.id} preset={preset} unitsPerMm={layout.unitsPerMm} labelShift={labelShift} {...surface} />;

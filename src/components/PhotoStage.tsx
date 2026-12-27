@@ -15,9 +15,10 @@ export interface PhotoView {
 }
 const WHOLE: PhotoView = { x: 0.5, y: 0.5, zoom: 1 };
 
-/** Never looks past the edge of the photo. */
-function within({ x, y, zoom }: PhotoView): PhotoView {
-  const z = THREE.MathUtils.clamp(zoom, 1, 6);
+/** Never looks past the edge of the photo. A roomy one goes on beyond its frame, so there it can also move aside. */
+function within({ x, y, zoom }: PhotoView, roomy: boolean): PhotoView {
+  const z = THREE.MathUtils.clamp(zoom, roomy ? 0.5 : 1, 6);
+  if (roomy) return { zoom: z, x: THREE.MathUtils.clamp(x, -0.2, 1.2), y: THREE.MathUtils.clamp(y, -0.2, 1.2) };
   const half = 0.5 / z;
   return { zoom: z, x: THREE.MathUtils.clamp(x, half, 1 - half), y: THREE.MathUtils.clamp(y, half, 1 - half) };
 }
@@ -66,16 +67,21 @@ interface PhotoFrameProps {
 interface PhotoStageProps {
   /** Another photo starts from its whole picture again. */
   photoKey: string;
-  aspect: number;
+  /** Width / height; null fills the whole stage. */
+  aspect: number | null;
+  /** A photo that fills the stage is saved at least this wide. */
+  wide?: number;
+  /** The picture has more room around its frame. */
+  roomy?: boolean;
   /** Dragging moves the picture instead of turning the label. */
   panMode: boolean;
   /** The label that dragging turns, in degrees, and how far it goes for the width of the photo. */
-  turn?: { value: number; perWidth: number; onChange: (degrees: number) => void };
+  turn?: { value: number; perWidth: number | ((aspect: number) => number); onChange: (degrees: number) => void };
   children: (frame: PhotoFrameProps) => ReactNode;
 }
 
 /** The frame of a studio photo: dragging, zooming, and saving it at any size. */
-const PhotoStage = forwardRef<SceneViewportHandle, PhotoStageProps>(function PhotoStage({ photoKey, aspect, panMode, turn, children }, ref) {
+const PhotoStage = forwardRef<SceneViewportHandle, PhotoStageProps>(function PhotoStage({ photoKey, aspect, wide = 0, roomy = false, panMode, turn, children }, ref) {
   const stateRef = useRef<RootState | null>(null);
   const viewRef = useRef<PhotoView>(WHOLE);
   const frame = useRef<HTMLDivElement>(null);
@@ -85,7 +91,7 @@ const PhotoStage = forwardRef<SceneViewportHandle, PhotoStageProps>(function Pho
   shift.current = turn?.value ?? 0;
 
   const show = (next: PhotoView) => {
-    viewRef.current = within(next);
+    viewRef.current = within(next, roomy);
     stateRef.current?.invalidate();
   };
   useEffect(() => show(WHOLE), [photoKey]);
@@ -94,7 +100,7 @@ const PhotoStage = forwardRef<SceneViewportHandle, PhotoStageProps>(function Pho
   const zoomAt = (factor: number, clientX?: number, clientY?: number) => {
     const rect = frame.current?.getBoundingClientRect();
     const { x, y, zoom } = viewRef.current;
-    const next = THREE.MathUtils.clamp(zoom * factor, 1, 6);
+    const next = THREE.MathUtils.clamp(zoom * factor, roomy ? 0.5 : 1, 6);
     const fx = rect && clientX !== undefined ? (clientX - rect.left) / rect.width - 0.5 : 0;
     const fy = rect && clientY !== undefined ? 0.5 - (clientY - rect.top) / rect.height : 0;
     const k = 1 / zoom - 1 / next;
@@ -130,7 +136,8 @@ const PhotoStage = forwardRef<SceneViewportHandle, PhotoStageProps>(function Pho
     } else if (!turn || panMode || e.buttons === 2) show({ zoom, x: x - dx, y: y + dy });
     else {
       // The label follows the pointer: this far across the picture is this far round the vial.
-      const next = shift.current + dx * turn.perWidth;
+      const perWidth = typeof turn.perWidth === 'number' ? turn.perWidth : turn.perWidth(rect.width / rect.height);
+      const next = shift.current + dx * perWidth;
       shift.current = next - 360 * Math.round(next / 360);
       turn.onChange(Math.round(shift.current * 10) / 10);
     }
@@ -146,7 +153,8 @@ const PhotoStage = forwardRef<SceneViewportHandle, PhotoStageProps>(function Pho
       const edge = Math.min(longEdgePx, gl.capabilities.maxTextureSize, 8192);
       try {
         gl.setPixelRatio(1);
-        gl.setSize(Math.round(aspect >= 1 ? edge : edge * aspect), Math.round(aspect >= 1 ? edge / aspect : edge), false);
+        const shape = aspect ?? Math.max(wide, size.width / size.height);
+        gl.setSize(Math.round(shape >= 1 ? edge : edge * shape), Math.round(shape >= 1 ? edge / shape : edge), false);
         gl.render(scene, camera);
         return gl.domElement.toDataURL('image/png');
       } finally {
@@ -174,7 +182,7 @@ const PhotoStage = forwardRef<SceneViewportHandle, PhotoStageProps>(function Pho
         onPointerCancel={release}
         onContextMenu={(e) => e.preventDefault()}
         className="relative cursor-grab touch-none overflow-hidden bg-muted active:cursor-grabbing"
-        style={{ aspectRatio: aspect, width: `min(100cqw, ${100 * aspect}cqh)` }}
+        style={aspect ? { aspectRatio: aspect, width: `min(100cqw, ${100 * aspect}cqh)` } : { width: '100%', height: '100%' }}
       >
         <Canvas dpr={screenRatio()} frameloop="demand" flat gl={{ preserveDrawingBuffer: true, antialias: false, alpha: false }} className="h-full w-full">
           <StateBridge stateRef={stateRef} />

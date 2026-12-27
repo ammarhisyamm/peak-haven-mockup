@@ -1,34 +1,46 @@
-"""Renders the studio photos of the vials with Cycles: python3 shot.py OUT_DIR SHOT [SIZE] [SAMPLES] [look]
+"""Renders the studio photos of vials and bottles with Cycles: python3 shot.py OUT_DIR SET ITEM [PX_PER_UNIT] [SAMPLES] [look]
 
-A photo is not stored in color but as six grey pictures, so the app can put any label, wall, table, cap and liquid in it
-(see src/lib/photo.ts). Light adds up: every surface is rendered with its own share of the light, using the red, green
-and blue of one render as three separate surfaces. `look` renders one ordinary color picture instead, for judging the light.
+A photo is put together in the app (see src/lib/photo.ts): SET is an empty room, `sweep`, `studio`, `gloss` or `ledge`, rendered once as
+ITEM `plate`, very wide so there is always room to crop. Every other ITEM is one product, rendered alone in the middle of
+the same room. The app places any number of them side by side: inside its outline a product replaces the room, and around
+it the room gets the shadow and the glow that the product had there.
 
-Units: the radius of the vial (12 mm) is 1. The vial stands on z = 0 and faces -Y.
+Nothing is stored in color but as grey pictures, so the app can put any label, wall, table, cap and liquid in it. Light
+adds up: every surface is rendered with its own share of the light, using the red, green and blue of one render as three
+separate surfaces. `look` renders one ordinary color picture instead, for judging the light.
+
+Units: the radius of the 10 ml vial (12 mm) is 1. Products stand on z = 0 and face -Y.
 """
 import math, os, sys, time
 import bpy
 import numpy as np
 from mathutils import Vector
 
-OUT, SHOT = sys.argv[1], sys.argv[2]
-SIZE = int(sys.argv[3]) if len(sys.argv) > 3 else 1800
-SAMPLES = int(sys.argv[4]) if len(sys.argv) > 4 else 110
+OUT, SET, ITEM = sys.argv[1:4]
+PX = int(sys.argv[4]) if len(sys.argv) > 4 else 200
+SAMPLES = int(sys.argv[5]) if len(sys.argv) > 5 else 96
 LOOK = 'look' in sys.argv
+LEDGE, MATTE, SWEEP = SET == 'ledge', SET == 'studio', SET == 'sweep'
 MM = 1 / 12
-ABSORB = .5  # how strongly the liquid is colored in the render that measures its depth
+# How strongly the liquid is colored in the render that measures its depth; the thin brown glass needs more.
+ABSORB = 3 if ITEM == 'dropper' else .5
 ALBEDO = .8  # of a surface in the render that measures its light
 
-SHOTS = {
-    # aspect, camera distance, camera height, look-at (x, z), height in view, cap
-    'solo': dict(aspect=1, dist=24, cam_z=2.7, at=(0, 2.33), view=6.3, cap='metal', vials=[0], back=4.6),
-    'duo': dict(aspect=1.5, dist=24, cam_z=2.7, at=(0, 2.42), view=6.6, cap='metal', vials=[-1.32, 1.32], back=6.5),
-    'trio': dict(aspect=1.5, dist=24, cam_z=2.7, at=(0, 2.35), view=6.3, cap='metal', vials=[-2.45, 0, 2.45], back=6.5),
-    'carton': dict(aspect=1, dist=26, cam_z=3.4, at=(0, 3.15), view=8.3, cap='metal', vials=[1.52], box=-1.5, back=None),
-    'ledge': dict(aspect=1.5, dist=19, cam_z=5.4, at=(-1.75, 1.75), view=7.3, cap='flip', vials=[0], back=5.2, ledge=1.9),
+# Radius and height of each product.
+ITEMS = {
+    'metal': (1, 58.6 * MM), 'flip': (1, 59.8 * MM),
+    'dropper': (1.2, 7.3), 'nasal': (1.15, 7.6), 'pills': (1.85, 6.8), 'carton': (32 * MM / 2, 80 * MM),
 }
-shot = SHOTS[SHOT]
-BOX = (32 * MM, 80 * MM, 32 * MM)
+# Where the table ends; how far away and how high the camera is.
+BACK, DIST, CAM_Z = {'sweep': (9, 30, 2.5), 'studio': (3.2, 30, 2.5), 'gloss': (6.5, 24, 2.7), 'ledge': (5.2, 19, 5.4)}[SET]
+# The part of the room in the picture, where the products stand: left, bottom, right, top.
+if ITEM == 'plate':
+    FRAME = (-16, -6, 16, 16)
+else:
+    _r, _h = ITEMS[ITEM]
+    # In the ledge room the sun throws a long shadow to the right.
+    FRAME = (-_r - 1.6, -3, _r + _h * 1.1 + .8, _h + .9) if LEDGE else (-_r - 2.6, -2.8, _r + 2.6, _h + .9)
+SIZE = [round((FRAME[2] - FRAME[0]) * PX), round((FRAME[3] - FRAME[1]) * PX)]
 
 bpy.ops.wm.read_factory_settings(use_empty=True)
 S = bpy.context.scene
@@ -44,7 +56,7 @@ C.sample_clamp_indirect = 6
 C.use_denoising = True
 C.denoiser = 'OPENIMAGEDENOISE'
 S.render.use_persistent_data = True
-S.render.resolution_x, S.render.resolution_y = (SIZE, round(SIZE / shot['aspect']))
+S.render.resolution_x, S.render.resolution_y = SIZE
 S.view_settings.view_transform = 'Raw'
 S.render.image_settings.file_format = 'OPEN_EXR'
 S.render.image_settings.color_mode = 'RGB'
@@ -155,10 +167,21 @@ alu = bump(principled('alu', .3, .5, 1, (.86, .87, .89)), 34, .05, 8)
 metal_cap = bump(principled('metal_cap', .29, .5, 1), 26, .055, 9)
 plastic_cap = bump(principled('plastic_cap', .36, .5), 40, .012)
 board = bump(principled('board', .42, .4), 55, .035)
-edge = principled('edge', .7, .2, color=(.8, .8, .8))
-table = bump(principled('table', .2, .13), 7, .09, 9) if shot['back'] and SHOT != 'ledge' else bump(principled('table', .42 if SHOT == 'ledge' else .33, .5), 5, .07, 10)
+plastic = bump(principled('plastic', .4, .45), 30, .015)
+bulb = bump(principled('bulb', .5, .35, color=(.02, .02, .022)), 30, .02)
+amber = bump(glass('amber', GLASS, 'back'), 1.1, .05, 1)
+amber_wet = glass('amber_wet', GLASS / WATER, 'back')
+clear_top = glass('clear_top', WATER)
+if LEDGE:
+    table = bump(principled('table', .42, .5), 5, .07, 10)
+elif MATTE:
+    table = bump(principled('table', .44, .4), 9, .1, 9)
+elif SWEEP:
+    table = bump(principled('table', .24, .3), 6, .03, 6)
+else:
+    table = bump(principled('table', .2, .13), 7, .09, 9)
 wall = principled('wall', .95, .1)
-table_color = mottled(table, 1.1 if SHOT == 'ledge' else .7, .8 if SHOT == 'ledge' else .93)
+table_color = mottled(table, 1.1 if LEDGE else .7, .8 if LEDGE else .985 if SWEEP else .95)
 wall_color = mottled(wall, .16, .93, 4)
 
 # ---------------------------------------------------------------- shapes
@@ -210,11 +233,11 @@ def dense(points, step=.12):
 
 
 LABEL_Z = (6.1 * MM, 36.65 * MM)  # 30.55 mm, as on the 10 ml vial in the app
-SHOULDER = 37.6 * MM
-NECK_R, NECK_Z = .665, 43.6 * MM
-RIM_Z = 52 * MM
+SHOULDER = 39.6 * MM
+NECK_R, NECK_Z = .665, 45.6 * MM
+RIM_Z = 53.6 * MM
 WALL = .085
-LEVEL = (30 if SHOT == 'ledge' else 40.4) * MM  # in the ledge photo it stays behind the label
+LEVEL = (30 if LEDGE else 39.4) * MM  # in the ledge room it stays behind the label
 
 
 def shoulder(r0, r1, z0, z1, steps=36):
@@ -258,15 +281,15 @@ def vial(x, turn=0):
     lathe('label', [(1.004, LABEL_Z[0], 0), (1.004, LABEL_Z[1], 0)], [label], x, arc=arc)
     back = lathe('paper', [(1.0025, LABEL_Z[1], 0), (1.0025, LABEL_Z[0], 0)], [paper], x, arc=arc)
     # Stopper: a plug in the neck under a disc that the cap holds down.
-    plug = 46.4 * MM
+    plug = 48 * MM
     lathe('stopper', dense([(0, plug + .05, 0), (.3, plug + .05, 0), (.33, plug, 0)] + corner(neck_in - .035, plug + .035, .035, -90, 0, steps=6) + [(neck_in - .002, RIM_Z, 0), (NECK_R, RIM_Z + .002, 0), (NECK_R, RIM_Z + .12, 0), (0, RIM_Z + .12, 0)]), [rubber], x)
-    if shot['cap'] == 'metal':
-        r, lo, hi, q = .863, 48.2 * MM, 57.6 * MM, .125
+    if ITEM == 'metal':
+        r, lo, hi, q = .88, 49.9 * MM, 58.6 * MM, .12
         lathe('cap', dense([(NECK_R + .012, lo + .2, 0), (NECK_R + .012, lo + .012, 0), (NECK_R + .03, lo, 0)] + corner(r - .09, lo + .09, .09, -90, 0) + corner(r - q, hi - q, q, 0, 90, steps=20) + [(.5, hi + .012, 0), (0, hi + .015, 0)], .1), [metal_cap], x)
     else:
-        r, lo, hi = .83, 47.4 * MM, 53.0 * MM
+        r, lo, hi = .83, 49 * MM, 54.4 * MM
         lathe('crimp', dense([(NECK_R + .01, lo + .15, 0), (NECK_R + .02, lo, 0)] + corner(r - .055, lo + .055, .055, -90, 0) + corner(r - .05, hi - .05, .05, 0, 90) + [(0, hi, 0)], .1), [alu], x)
-        r, lo, hi, q = .905, 53.2 * MM, 58.6 * MM, .1
+        r, lo, hi, q = .905, 54.6 * MM, 59.8 * MM, .1
         lathe('cap', dense([(0, lo, 0)] + corner(r - .05, lo + .05, .05, -90, 0) + corner(r - .015 - q, hi - q, q, 0, 90, steps=20) + [(.62, hi, 0), (.58, hi - .012, 0), (0, hi - .012, 0)], .1), [plastic_cap], x)
 
 
@@ -290,27 +313,108 @@ def cuboid(name, lo, hi, mat, bevel=0, segments=5):
     return slab(name, v, [(0, 1, 3, 2), (4, 6, 7, 5), (0, 4, 5, 1), (2, 3, 7, 6), (0, 2, 6, 4), (1, 5, 7, 3)], mat, bevel, segments)
 
 
-for i, x in enumerate(shot['vials']):
-    vial(x, i * 2.1)
-if 'box' in shot:
-    w, h, d = BOX
-    cuboid('box', (shot['box'] - w / 2, -d / 2 + .1, 0), (shot['box'] + w / 2, d / 2 + .1, h), board, .035, 4)
+def ribbed(name, profile, mat, ribs, depth, z0, z1):
+    """A lathe with grooves between the heights z0 and z1."""
+    o = lathe(name, dense(profile, .06), [mat], steps=ribs * 8)
+    for v in o.data.vertices:
+        r = math.hypot(v.co.x, v.co.y)
+        if z0 < v.co.z < z1 and r > .1:
+            k = 1 - depth / r * (.5 + .5 * math.cos(math.atan2(v.co.y, v.co.x) * ribs)) ** 2
+            v.co.x, v.co.y = v.co.x * k, v.co.y * k
+    return o
 
-HALF = 40
-if shot['back'] is None:
-    # One sheet of paper that curves up behind the products.
-    z0, rad = 3.2, 2.6
-    prof = [(-30, 0)] + [(z0 + math.sin(a) * rad, rad - math.cos(a) * rad) for a in np.linspace(0, math.pi / 2, 40)] + [(z0 + rad, 40)]
-    verts = [(x, y, z) for y, z in prof for x in (-HALF, HALF)]
-    n = len(prof)
-    slab('floor', verts[:4], [(0, 1, 3, 2)], table)
-    o = slab('wall', verts[2:], [(2 * i, 2 * i + 1, 2 * i + 3, 2 * i + 2) for i in range(n - 2)], wall)
-    o.data.polygons.foreach_set('use_smooth', [True] * (n - 2))
+
+def wrap(radius, bottom, top):
+    """Label around a straight body."""
+    arc = 2 * math.pi * .985
+    lathe('label', [(radius * 1.004, bottom, 0), (radius * 1.004, top, 0)], [label], arc=arc)
+    lathe('paper', [(radius * 1.0025, top, 0), (radius * 1.0025, bottom, 0)], [paper], arc=arc)
+
+
+def dropper():
+    """Brown glass with a rubber bulb on a metal collar."""
+    R, neck, up, top = 1.2, .56, 3.85, 4.72
+    body = [(0, .07, 0), (.6, .05, 0), (.9, .012, 0)] + corner(R - .2, .2, .2, -90, 0) + [(R, up, 0)]
+    round_ = [(neck + .14 + (R - neck - .14) * math.cos(a), up + .62 * math.sin(a), 0) for a in np.linspace(.05, math.pi / 2 * .97, 24)]
+    body += round_ + [(neck, up + .72, 0), (neck, top, 0), (neck - .12, top, 0)]
+    level, r = 3.3, R - .1
+    inner = [(neck - .12, up + .66, 0)] + [(q - .1, z - .08, 0) for q, z, _ in reversed(round_)] + [(r, level, 1)]
+    inner = dense(inner)
+    low = [(r, level, 1), (r, .5, 1)] + [(q, z, 1) for q, z, _ in reversed(corner(r - .24, .44, .24, -90, 0))] + [(.4, .22, 1), (0, .26, 1)]
+    lathe('dropper', dense(body) + inner + dense(low)[1:], [amber, amber_wet])
+    lathe('surface', dense([(r + .01, level + .04, 0), (r - .03, level + .01, 0), (r - .09, level, 0), (0, level, 0)]), [clear_top])
+    wrap(R, .42, 3.62)
+    # The collar hides the thread.
+    c = .74
+    ribbed('collar', [(neck + .03, 4.58, 0), (c - .03, 4.58, 0), (c, 4.62, 0), (c, 5.3, 0)] + corner(c - .07, 5.33, .07, 0, 90) + [(0, 5.4, 0)], metal_cap, 64, .022, 4.68, 5.28)
+    b = .43
+    lathe('bulb', dense([(0, 5.38, 0), (b + .07, 5.38, 0), (b + .07, 5.5, 0), (b, 5.56, 0), (b, 6.3, 0), (b - .03, 6.6, 0)] + corner(b - .33, 6.97, .33, 8, 90) + [(0, 7.3, 0)]), [bulb])
+
+
+def nasal():
+    """White spray bottle: a finger rest and a slim nozzle in the color of the cap."""
+    R = 1.15
+    prof = [(0, .05, 0), (.8, .03, 0)] + corner(R - .16, .16, .16, -90, 0) + [(R, 4.1, 0)]
+    prof += [(.55 + (R - .55) * math.cos(a), 4.1 + .62 * math.sin(a), 0) for a in np.linspace(.05, math.pi / 2, 24)] + [(.5, 4.72, 0), (.5, 5, 0), (0, 5, 0)]
+    lathe('body', dense(prof), [plastic])
+    wrap(R, .42, 3.86)
+    ribbed('collar', [(.5, 4.82, 0), (.7, 4.82, 0), (.73, 4.86, 0), (.73, 5.24, 0)] + corner(.67, 5.26, .06, 0, 90) + [(0, 5.33, 0)], plastic_cap, 48, .024, 4.88, 5.22)
+    rest = [(0, 5.4, 0), (.86, 5.4, 0)] + corner(.88, 5.47, .07, -90, 90, steps=10) + [(.5, 5.6, 0), (.42, 5.72, 0), (.37, 5.95, 0), (.31, 7.0, 0)] + corner(.2, 7.44, .13, 10, 90) + [(.06, 7.58, 0), (.045, 7.52, 0), (0, 7.52, 0)]
+    lathe('stem', [(.34, 5.3, 0), (.34, 5.42, 0)], [plastic_cap])
+    lathe('nozzle', dense(rest), [plastic_cap])
+
+
+def pills():
+    """Wide white bottle with a ribbed screw cap."""
+    R, c = 1.85, 1.5
+    prof = [(0, .08, 0), (1.3, .05, 0)] + corner(R - .2, .2, .2, -90, 0) + [(R, 4.6, 0)]
+    prof += [(1.32 + (R - 1.32) * math.cos(a), 4.6 + .62 * math.sin(a), 0) for a in np.linspace(.05, math.pi / 2, 24)] + [(1.3, 5.26, 0), (1.3, 5.6, 0), (0, 5.6, 0)]
+    lathe('body', dense(prof), [plastic])
+    wrap(R, .45, 4.38)
+    ribbed('cap', [(1.3, 5.36, 0), (c - .02, 5.36, 0), (c, 5.4, 0), (c, 6.66, 0)] + corner(c - .13, 6.67, .13, 0, 90) + [(1.2, 6.8, 0), (1.15, 6.77, 0), (0, 6.77, 0)], plastic_cap, 90, .03, 5.5, 6.66)
+
+
+if ITEM == 'dropper':
+    dropper()
+elif ITEM == 'nasal':
+    nasal()
+elif ITEM == 'pills':
+    pills()
+elif ITEM == 'carton':
+    w = d = 2 * ITEMS[ITEM][0]
+    h = ITEMS[ITEM][1]
+    cuboid('box', (-w / 2, -d / 2 + .1, 0), (w / 2, d / 2 + .1, h), board, .035, 4)
+elif ITEM != 'plate':
+    vial(0)
+products = [o for o in bpy.context.collection.objects]
+
+HALF = 60
+FRONT = -1.9 if LEDGE else -40
+FAR = BACK + (.02 if LEDGE else 9)
+if SWEEP:
+    # One sheet of paper: the floor bends up into the wall. Its color goes over from the one to the other on the way back.
+    bend = 9
+    curve = [(FRONT, 0), (-10, 0), (0, 0), (BACK, 0)]
+    curve += [(BACK + bend * math.sin(a), bend - bend * math.cos(a)) for a in np.linspace(0, math.pi / 2, 33)[1:]] + [(BACK + bend, 60)]
+    n = len(curve)
+    wall_object = slab('table', [(x, y, z) for x in (-90, 90) for y, z in curve], [(i, i + n, i + n + 1, i + 1) for i in range(n - 1)], table)
+    wall_object.data.polygons.foreach_set('use_smooth', [True] * (n - 1))
+    n, l = table.node_tree.nodes, table.node_tree.links
+    where, axis, fade, mix = (n.new('ShaderNode' + t) for t in ('NewGeometry', 'SeparateXYZ', 'MapRange', 'Mix'))
+    mix.data_type = 'RGBA'
+    fade.interpolation_type = 'SMOOTHSTEP'
+    fade.inputs['From Min'].default_value, fade.inputs['From Max'].default_value = -2, BACK + bend * .8
+    l.new(where.outputs['Position'], axis.inputs[0])
+    l.new(axis.outputs['Y'], fade.inputs['Value'])
+    l.new(fade.outputs[0], mix.inputs['Factor'])
+    colors = [i for i in mix.inputs if i.type == 'RGBA']
+    sheet = [o for o in mix.outputs if o.type == 'RGBA'][0]
+    l.new(sheet, table_color.inputs[0])
+    table_slot, wall_slot = colors
 else:
-    front = -shot['ledge'] if 'ledge' in shot else -30
-    cuboid('table', (-HALF, front, -14), (HALF, shot['back'], 0), table, .07 if 'ledge' in shot else .03, 6)
-    far = shot['back'] + (.02 if 'ledge' in shot else 9)
-    slab('wall', [(-60, far, -30), (60, far, -30), (60, far, 50), (-60, far, 50)], [(0, 1, 2, 3)], wall)
+    table_slot, wall_slot = table_color.inputs[0], wall_color.inputs[0]
+    cuboid('table', (-HALF, FRONT, -20), (HALF, BACK, 0), table, .07 if LEDGE else .03, 6)
+    wall_object = slab('wall', [(-90, FAR, -40), (90, FAR, -40), (90, FAR, 60), (-90, FAR, 60)], [(0, 1, 2, 3)], wall)
 
 # ---------------------------------------------------------------- light
 
@@ -327,6 +431,24 @@ def lamp(where, to, size, power, spread=180, camera=False):
     o.visible_camera = camera
     bpy.context.collection.objects.link(o)
     return o
+
+
+# Softboxes beside the product shine on nothing else, so the empty room looks the same wherever a product stands.
+near, far = bpy.data.collections.new('near'), bpy.data.collections.new('far')
+for o in products:
+    near.objects.link(o)
+far.objects.link(wall_object)
+
+
+def wash(*args):
+    """Light for the wall alone, wide enough that the picture can be cropped anywhere. The table does not mirror it."""
+    o = lamp(*args)
+    o.light_linking.receiver_collection = far
+    o.visible_glossy = False
+
+
+def softbox(*args):
+    lamp(*args).light_linking.receiver_collection = near
 
 
 def flag(x, y0, y1, height=9):
@@ -346,63 +468,85 @@ def sky(v):
     world.node_tree.nodes['Background'].inputs[0].default_value = (v, v, v, 1)
 
 
-if SHOT in ('solo', 'duo', 'trio'):
-    sky(.035)
-    wide = max(abs(x) for x in shot['vials'])
-    # Tall softboxes at both sides, a little in front; the gaps between them draw the dark lines in glass and metal.
-    lamp((-7.5 - wide, -7, 4.5), (0, 0, 2.4), (2.6, 11), 900)
-    lamp((8.5 + wide, -5.5, 4), (0, 0, 2.4), (1.7, 10), 430)
-    lamp((-1, -4, 13), (0, 0, 0), (9, 6), 380)
-    # The wall gets its own light, strongest around the product.
-    for side in (-1, 1):
-        flag(side * (wide + 3.1), -1.5, 5)
-    y = shot['back'] + 9
-    lamp((-9, y - 8, 11), (-3, y, 3.2), (6, 6), 1700)
-    lamp((9, y - 8, 9), (4, y, 2.2), (6, 6), 950)
-    # From behind, low over the table: lights the liquid and the rims.
-    lamp((0, shot['back'] + 2.2, 7.8), (0, 0, 1), (9, 1.6), 380)
-elif SHOT == 'carton':
+R = 0 if ITEM == 'plate' else ITEMS[ITEM][0] - 1
+TALL = 1 if ITEM == 'plate' else max(1, ITEMS[ITEM][1] / 4.9)
+if SWEEP:
+    sky(.24)
+    if ITEM != 'plate':
+        softbox((-7.5 - R, -8, 4.5), (0, 0, 2.4 * TALL), (3, 11 * TALL), 620 * TALL)
+        softbox((8.5 + R, -6, 4), (0, 0, 2.4 * TALL), (1.8, 10 * TALL), 300 * TALL)
+        for side in (-1, 1):
+            flag(side * (R + 3.2), -1.5, 4)
+    # From the left and a little behind: the shadow falls to the right.
+    lamp((-62, 16, 46), (0, 0, 0), (18, 18), 31000).visible_glossy = False
+    lamp((0, -6, 22), (0, 4, 0), (90, 16), 6900).visible_glossy = False
+    lamp((-4, 2, 20), (-4, 20, 7), (30, 14), 1900).visible_glossy = False
+elif MATTE:
     sky(.22)
-    flag(4.9, -1.5, 3)
-    lamp((-9, -8, 8), (0, 0, 3), (5, 9), 1900)
-    lamp((9.5, -6, 5), (0, 0, 2.4), (2.4, 10), 520)
-    lamp((0, -3, 15), (0, 1, 0), (12, 8), 900)
+    if ITEM != 'plate':
+        softbox((-7.5 - R, -8, 4.5), (0, 0, 2.4 * TALL), (3, 11 * TALL), 560 * TALL)
+        softbox((8.5 + R, -6, 4), (0, 0, 2.4 * TALL), (1.8, 10 * TALL), 270 * TALL)
+        for side in (-1, 1):
+            flag(side * (R + 4.1), -1.5, 3)
+    # One big soft light overhead: a small soft shadow around the foot.
+    lamp((0, -5, 15), (0, 0, 0), (60, 12), 5000).visible_glossy = False
+    # From behind, low over the table: a faint glow in front of the glass.
+    lamp((0, BACK + 1.4, 8.5), (0, 0, 0), (60, 1.6), 1500)
+    wash((-4, FAR - 16, 9), (-4, FAR, 5), (14, 10), 750)
+    wash((0, FAR - 22, 14), (0, FAR, 6), (90, 24), 7000)
+elif not LEDGE:
+    sky(.035)
+    if ITEM != 'plate':
+        # Tall softboxes at both sides, a little in front; the gaps between them draw the dark lines in glass and metal.
+        softbox((-7.5 - R, -7, 4.5), (0, 0, 2.4 * TALL), (2.6, 11 * TALL), 900 * TALL)
+        softbox((8.5 + R, -5.5, 4), (0, 0, 2.4 * TALL), (1.7, 10 * TALL), 430 * TALL)
+        for side in (-1, 1):
+            flag(side * (R + 4.1), -1.5, 5)
+    lamp((0, -4, 14), (0, 0, 0), (60, 6), 1500).visible_glossy = False
+    # The wall gets its own light, strongest left of the middle.
+    wash((-5, FAR - 13, 8), (-5, FAR, 5), (12, 9), 1700)
+    wash((0, FAR - 20, 14), (0, FAR, 6), (90, 24), 9500)
+    # From behind, low over the table: lights the liquid and the rims.
+    lamp((0, BACK + 2.2, 7.8), (0, 0, 1), (60, 1.6), 2100)
 else:
     sky(.2)
-    lamp((-9, -5, 11), (0, 0, 2), (2.6, 2.6), 2100)
-    lamp((-3, -13, 7), (0, 0, 2.4), (7, 7), 480)
-    lamp((8, -4, 5), (0, 0, 2.4), (1.6, 8), 160)
+    # The sun, far enough away to shine the same on the whole table.
+    lamp((-45, -25, 55), (0, 0, 2), (13, 13), 2100 * 25)
+    lamp((-3, -13, 7), (0, 0, 2.4), (50, 7), 2600)
+    if ITEM != 'plate':
+        softbox((8 + R, -4, 5), (0, 0, 2.4 * TALL), (1.6, 8 * TALL), 160 * TALL)
 
 cam = bpy.data.cameras.new('cam')
 co = bpy.data.objects.new('cam', cam)
 bpy.context.collection.objects.link(co)
 S.camera = co
-ax, az = shot['at']
-# Straight ahead with the lens shifted up or down, as a product photographer does: upright lines stay upright.
-eye = Vector((ax, -shot['dist'], shot['cam_z']))
-co.location = eye
+# Straight ahead with the lens shifted, as a product photographer does: upright lines stay upright.
+left, low, right, high = FRAME
+view = high - low
+co.location = (0, -DIST, CAM_Z)
 co.rotation_euler = (math.pi / 2, 0, 0)
 cam.sensor_fit = 'VERTICAL'
 cam.sensor_height = 24
-cam.lens = 24 * shot['dist'] / shot['view']
-cam.shift_y = (az - shot['cam_z']) / shot['view']
+cam.lens = 24 * DIST / view
+# Both shifts count in heights of the picture.
+cam.shift_x = (left + right) / 2 / view
+cam.shift_y = ((low + high) / 2 - CAM_Z) / view
 cam.clip_end = 500
-if shot['back'] is not None:
-    cam.dof.use_dof = True
-    cam.dof.focus_distance = shot['dist'] - 1
-    cam.dof.aperture_fstop = cam.lens / 1000 / (2 * (.16 if 'ledge' not in shot else .07))
+cam.dof.use_dof = True
+cam.dof.focus_distance = DIST - 1
+cam.dof.aperture_fstop = cam.lens / 1000 / (2 * (.07 if LEDGE else .16))
 
 
 def render(name):
-    S.render.filepath = os.path.join(OUT, f'{SHOT}-{name}.exr')
+    S.render.filepath = os.path.join(OUT, f'{SET}-{ITEM}-{name}.exr')
     t = time.time()
     bpy.ops.render.render(write_still=True)
-    print(SHOT, name, round(time.time() - t), 's', flush=True)
+    print(SET, ITEM, name, round(time.time() - t), 's', flush=True)
 
 
 def paint(table_c, wall_c, print_c, cap_c, liquid):
-    table_color.inputs[0].default_value = table_c
-    wall_color.inputs[0].default_value = wall_c
+    for slot, c in ((table_slot, table_c), (wall_slot, wall_c)):
+        slot.default_value = (*c, 1)[:len(slot.default_value)]
     for m, c in ((label, print_c), (board, print_c), (metal_cap, cap_c), (plastic_cap, cap_c)):
         m.node_tree.nodes['Principled BSDF'].inputs['Base Color'].default_value = (*c, 1)
     set_liquid(liquid)
@@ -410,8 +554,7 @@ def paint(table_c, wall_c, print_c, cap_c, liquid):
 
 a, o3 = ALBEDO, (0, 0, 0)
 if LOOK:
-    colors = {'solo': ((.02, .09, .42), (.36, .44, .8)), 'duo': ((.3, .015, .1), (.42, .5, .82)), 'trio': ((.02, .09, .42), (.36, .44, .8)), 'carton': ((.5, .51, .55), (.5, .51, .55)), 'ledge': ((.1, .32, .72), (.72, .75, .8))}[SHOT]
-    paint(*colors, (.03, .08, .3), (.8, .81, .83) if shot['cap'] == 'metal' else (.8, .8, .8), (2.4, 1.3, .02) if SHOT == 'solo' else o3)
+    paint(*{'sweep': ((.78, .78, .79), (.78, .78, .79)), 'studio': ((.62, .25, .36), (.5, .53, .66)), 'gloss': ((.02, .09, .42), (.36, .44, .8)), 'ledge': ((.1, .32, .72), (.72, .75, .8))}[SET], (.7, .7, .7), (.8, .81, .83), (.25, 1.1, 3.2) if ITEM == 'dropper' else (3, 2.2, .1) if ITEM == 'flip' else o3)
     render('look')
 else:
     paint((a, 0, 0), (0, a, 0), (0, 0, a), o3, o3)
@@ -420,3 +563,19 @@ else:
     grey = (0, 0, a)
     paint(grey, grey, grey, (0, a, a), (0, 0, ABSORB))
     render('b')
+    if ITEM != 'plate':
+        # The outline: the product glows, the room is black.
+        white = bpy.data.materials.new('white')
+        white.use_nodes = True
+        nodes = white.node_tree.nodes
+        light = nodes.new('ShaderNodeEmission')
+        white.node_tree.links.new(light.outputs[0], nodes['Material Output'].inputs['Surface'])
+        for o in list(bpy.context.collection.objects):
+            if o.type == 'LIGHT' or (o.type == 'MESH' and o not in products):
+                o.hide_render = True
+        for o in products:
+            for i in range(len(o.data.materials)):
+                o.data.materials[i] = white
+        sky(0)
+        C.samples, C.use_denoising = 32, False
+        render('m')

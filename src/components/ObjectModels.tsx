@@ -18,7 +18,7 @@ import {
   type ObjectKind,
 } from '../lib/objectSpecs';
 import { applyCoat, makeGlass } from '../lib/materials';
-import { PhotoMode } from '../lib/photoMode';
+import { PhotoMode, VialLook } from '../lib/photoMode';
 import { mergeGeometries, mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { lidGeometry, wallsGeometry } from '../lib/boxGeometry';
 import { facets, filmBase, filmSide, prism, revolve, roundCorners, sideProfile, softBox, tube } from '../lib/objectGeometry';
@@ -1743,6 +1743,9 @@ function BuiltObject({
   useEffect(() => () => meshes.forEach((m) => m.geometry.dispose()), [meshes]);
 
   const materials = useMemo(makeMaterials, []);
+  // Next to vials with a cap color of their own, the caps match.
+  const look = useContext(VialLook);
+  if (look) (materials.cap as THREE.MeshPhysicalMaterial).color.set(look.cap);
   useEffect(() => () => Object.values(materials).forEach((m) => m.dispose()), [materials]);
 
   useEffect(() => {

@@ -9,14 +9,16 @@ import {
   type SizeOverride,
   type Unit,
 } from '../../constants/presets';
+import type { PhotoSet } from '../../lib/photo';
 import { ModelThumb } from '../ui/Thumbnails';
 import { Button } from '../ui/button';
+import BottleEditor from './BottleEditor';
 import { SizeEditor } from '../ui/controls';
 import { Input } from '../ui/input';
 
 /** Three clearly different products to introduce each category; "See all" shows the rest. */
 const FEATURED: Record<LibraryGroup, string[]> = {
-  'Studio photos': ['PH1', 'PH2', 'PH3'],
+  'Studio photos': ['PH1', 'PH6', 'PH7', 'PH8', 'PH4', 'PH5'],
   Boxes: ['B034', 'M01', 'GB01'],
   'Bottles & jars': ['D010', 'BS01', 'J050'],
   Vials: ['V10', 'VH7', 'VG5'],
@@ -46,6 +48,9 @@ export default function ProductPanel({
   onSelect,
   onSize,
   photo,
+  photoSet,
+  liquid,
+  onPhotoSet,
 }: {
   preset: PackagingPreset;
   basePreset: PackagingPreset;
@@ -56,6 +61,10 @@ export default function ProductPanel({
   onSize: (s: SizeOverride | null) => void;
   /** Shown as a studio photo, which has one size. */
   photo: boolean;
+  /** A studio photo whose bottles can be changed. */
+  photoSet: PhotoSet | null;
+  liquid: string | null;
+  onPhotoSet: (patch: Partial<PhotoSet>, order?: number[]) => void;
 }) {
   const [sizeOpen, setSizeOpen] = useState(false);
   const [query, setQuery] = useState('');
@@ -129,16 +138,22 @@ export default function ProductPanel({
               {isCustom && ' · custom'}
             </p>
           </div>
-          {!photo && <Button variant="outline" size="sm" aria-expanded={sizeOpen} onClick={() => setSizeOpen((v) => !v)}>
+          {!photo && !photoSet && <Button variant="outline" size="sm" aria-expanded={sizeOpen} onClick={() => setSizeOpen((v) => !v)}>
             {sizeOpen ? 'Close' : 'Edit size'}
           </Button>}
         </div>
-        {sizeOpen && !photo && (
+        {sizeOpen && !photo && !photoSet && (
           <div className="mt-3 border-t border-border pt-3">
             <SizeEditor preset={preset} basePreset={basePreset} unit={unit} onUnitChange={onUnitChange} onApply={onSize} />
           </div>
         )}
       </div>
+
+      {photoSet && (
+        <div className="pt-1 md:pt-4">
+          <BottleEditor key={basePreset.id} set={photoSet} liquid={liquid} onChange={onPhotoSet} />
+        </div>
+      )}
 
       <div className="flex gap-2 pb-2 pt-1 md:sticky md:block md:pt-3 md:top-0 md:z-10 md:-mx-5 md:bg-background md:px-5">
         <div className="relative min-w-0 flex-1">
@@ -163,7 +178,7 @@ export default function ProductPanel({
           )}
         </div>
         {/* The product's own card, with this button, only fits on larger screens. */}
-        {!sizeOpen && !photo && (
+        {!sizeOpen && !photo && !photoSet && (
           <Button variant="outline" onClick={() => setSizeOpen(true)} aria-label="Edit size" className="h-11 rounded-xl bg-card md:hidden">
             <Ruler data-icon="inline-start" />
             Size

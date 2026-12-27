@@ -1,5 +1,5 @@
 import { useMemo } from 'react';
-import { photoUrl } from '../../lib/photo';
+import { thumbUrl } from '../../lib/photo';
 import * as THREE from 'three';
 import { placeInstances, type LayoutDef } from '../../constants/layouts';
 import { ROW_STEP, giftLayout, heroLayout, kitLayout, windowLayout, presetBoundsMm, type ObjectPreset, type PackagingPreset } from '../../constants/presets';
@@ -335,7 +335,7 @@ function ObjectThumb({ preset }: { preset: ObjectPreset }) {
 }
 
 export function ModelThumb({ preset }: { preset: PackagingPreset }) {
-  if (preset.photo) return <img src={photoUrl(preset.photo, 'thumb')} alt="" loading="lazy" className="h-full w-full object-cover" />;
+  if (preset.photo) return <img src={thumbUrl(preset.photo)} alt="" loading="lazy" className="h-full w-full object-cover" />;
   return <DrawnThumb preset={preset} />;
 }
 

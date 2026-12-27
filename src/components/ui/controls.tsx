@@ -241,21 +241,29 @@ export function DropZone({
   title,
   hint,
   onFile,
+  onFiles,
   onClear,
 }: {
   url: string | null;
   title: string;
   hint: string;
   onFile: (file: File) => void;
+  /** Takes several files at once, instead of `onFile`. */
+  onFiles?: (files: File[]) => void;
   onClear: () => void;
 }) {
   const inputRef = useRef<HTMLInputElement>(null);
   const [over, setOver] = useState(false);
+  const take = (files: FileList | null) => {
+    const file = firstFile(files);
+    if (!files || !file) return;
+    if (onFiles) onFiles([...files]);
+    else onFile(file);
+  };
   const handleDrop = (e: DragEvent) => {
     e.preventDefault();
     setOver(false);
-    const file = firstFile(e.dataTransfer.files);
-    if (file) onFile(file);
+    take(e.dataTransfer.files);
   };
   return (
     <div
@@ -295,10 +303,10 @@ export function DropZone({
         ref={inputRef}
         type="file"
         accept="image/*,application/pdf,.pdf"
+        multiple={!!onFiles}
         className="hidden"
         onChange={(e: ChangeEvent<HTMLInputElement>) => {
-          const file = firstFile(e.target.files);
-          if (file) onFile(file);
+          take(e.target.files);
           e.target.value = '';
         }}
       />
@@ -476,6 +484,38 @@ export function SizeEditor({
         <Button variant="outline" onClick={() => onApply(null)} title={`Back to ${basePreset.id} size`}>
           Reset
         </Button>
+      </div>
+    </div>
+  );
+}
+
+/** Preset colors, and a field for any other one. */
+export function ColorRow({ label, value, options, onChange, clear }: { label: string; value: string | null; options: string[]; onChange: (color: string | null) => void; clear?: string }) {
+  const custom = value !== null && !options.includes(value);
+  const ring = (on: boolean) => (on ? 'ring-2 ring-ring ring-offset-2 ring-offset-background' : 'ring-1 ring-border hover:ring-input');
+  return (
+    <div>
+      <p className="mb-2 text-[15px] text-foreground">{label}</p>
+      <div className="flex flex-wrap gap-2.5">
+        {clear && (
+          <button type="button" onClick={() => onChange(null)} aria-pressed={value === null} className={`h-10 rounded-full bg-card px-4 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring ${ring(value === null)}`}>
+            {clear}
+          </button>
+        )}
+        {options.map((color) => (
+          <button
+            key={color}
+            type="button"
+            onClick={() => onChange(color)}
+            aria-label={`${label} ${color}`}
+            aria-pressed={value === color}
+            className={`size-10 rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring ${ring(value === color)}`}
+            style={{ background: color }}
+          />
+        ))}
+        <label title="Any color" className={`relative size-10 cursor-pointer rounded-full focus-within:ring-2 focus-within:ring-ring ${ring(custom)}`} style={{ background: custom ? value : 'conic-gradient(#f66,#fc5,#6d6,#5cf,#76f,#f6c,#f66)' }}>
+          <input type="color" value={value ?? '#ffffff'} onChange={(e) => onChange(e.target.value)} aria-label={`${label}, any color`} className="absolute inset-0 size-full cursor-pointer opacity-0" />
+        </label>
       </div>
     </div>
   );

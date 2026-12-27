@@ -6,6 +6,7 @@ import {
   FINISH_ORDER,
   facesOf,
   rowFaces,
+  rowName,
   type ArtworkMap,
   type FaceKey,
   type FinishId,
@@ -67,6 +68,7 @@ export default function DesignPanel({
   finish,
   baseColor,
   onUpload,
+  onUploadRow,
   onFinish,
   onBaseColor,
   onShowDieline,
@@ -86,6 +88,8 @@ export default function DesignPanel({
   finish: FinishId;
   baseColor: string;
   onUpload: (face: FaceKey, file: File | null) => void;
+  /** Labels for a line of products, one after the other. */
+  onUploadRow: (files: File[]) => void;
   onFinish: (f: FinishId) => void;
   onBaseColor: (c: string) => void;
   onShowDieline: () => void;
@@ -109,6 +113,8 @@ export default function DesignPanel({
   // Boxes take a full dieline; bottles and stickers take the label artwork directly.
   const mainFace: FaceKey = designed ? labelFace(preset) : multiFace ? 'dieline' : 'front';
   const row = rowFaces(preset);
+  // Several labels at once, one for each product; a studio photo gets more bottles for them.
+  const many = !multiFace && (row.length > 1 || (preset.category === 'bottle' && !!preset.mix));
   const fixedColor = FINISHES[finish].baseColor;
   const dielineAspect = useMemo(() => {
     const { width, height } = buildDieline(preset);
@@ -126,8 +132,8 @@ export default function DesignPanel({
           hint={
             multiFace
               ? 'PDF, PNG or JPG. A logo or picture goes on every side. For full control, upload a filled-in dieline.'
-              : row.length
-                ? 'Label for the first vial, PDF or image. The others repeat it until they get their own.'
+              : many
+                ? 'PDF or images. Pick several, or a PDF with several pages, and each product gets its own label. One label goes on all of them.'
               : preset.category === 'bottle'
                 ? 'Label artwork, PDF or image. It wraps around the front of the body.'
                 : preset.category === 'object' && preset.kind !== 'label-roll' && preset.kind !== 'peel-sticker'
@@ -135,6 +141,7 @@ export default function DesignPanel({
                   : 'Sticker artwork, PDF or image, printed on the front.'
           }
           onFile={(f) => onUpload(mainFace, f)}
+          onFiles={many ? onUploadRow : undefined}
           onClear={() => onUpload(mainFace, null)}
         />
         <Button variant={designed ? 'default' : 'outline'} size="lg" className="mt-3 h-11 w-full rounded-xl" onClick={onDesign}>
@@ -150,7 +157,7 @@ export default function DesignPanel({
         {row.length > 1 && (
           <ul className="mt-4 space-y-2">
             {(multiFace ? row : row.slice(1)).map((face, i) => (
-              <FaceUploadRow key={face} face={face} label={`Vial ${multiFace ? i + 1 : i + 2} label`} url={artwork[face]} onChange={onUpload} />
+              <FaceUploadRow key={face} face={face} label={rowName(preset, multiFace ? i : i + 1)} url={artwork[face]} onChange={onUpload} />
             ))}
           </ul>
         )}

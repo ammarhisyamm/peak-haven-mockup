@@ -42,6 +42,7 @@ import {
   getPreset,
   resolvePreset,
   isFittedBox,
+  mixPreset,
   rowFaces,
   type FaceKey,
 } from './constants/presets';
@@ -54,8 +55,8 @@ import { DEFAULT_PRINT, DEFAULT_SETTINGS, type PrintSetup, type ViewSettings } f
 import { canvasBlob, isPdf, openSource } from './lib/print/client';
 import { NEUTRAL_COLOR } from './lib/colorAdjust';
 import { photoSceneId } from './lib/backdrops';
-import { PHOTO_SHOTS } from './lib/photo';
-import { photoOf, startColors } from './lib/productPhotos';
+import { BOTTLES, CROPS, MAX_BOTTLES, ROOMS, cropAspect, type CropId, type PhotoSet } from './lib/photo';
+import { photoItems, photoOf, startColors } from './lib/productPhotos';
 import { DEFAULT_PLACEMENT } from './lib/artPlacement';
 import { Button } from './components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from './components/ui/dialog';
@@ -147,20 +148,31 @@ export default function App() {
 
   const basePreset = useMemo(() => getPreset(doc.presetId), [doc.presetId]);
   // Every product comes as a studio photo and as a 3D model.
-  const available = useMemo(() => photoOf(basePreset), [basePreset]);
+  const available = useMemo(() => {
+    const own = photoOf(basePreset);
+    return own && 'studio' in own && doc.photoSet ? { studio: doc.photoSet } : own;
+  }, [basePreset, doc.photoSet]);
+  const photoSet = available && 'studio' in available ? available.studio : null;
   const photo = available && (doc.view ?? (basePreset.photo ? 'photo' : '3d')) === 'photo' ? available : null;
   const inPhoto = photo !== null;
   // Photos show the standard size.
   const preset = useMemo(() => {
+    // The bottles of a studio photo can be changed, and stay in 3D.
+    if (basePreset.category === 'bottle' && basePreset.photo && photoSet) {
+      const mix = mixPreset(basePreset, photoSet.bottles, photoSet.arrange);
+      const { kind } = photoSet.bottles[0];
+      return doc.photoSet ? { ...mix, name: photoSet.bottles.every((b) => b.kind === kind) ? BOTTLES[kind].name : 'Mixed bottles' } : mix;
+    }
     const model = { ...basePreset, photo: undefined };
     return inPhoto ? model : resolvePreset(model, doc.size);
-  }, [basePreset, doc.size, inPhoto]);
+  }, [basePreset, doc.photoSet, doc.size, inPhoto, photoSet]);
+  const photoBottles = useMemo(() => (photoSet ? photoItems(preset, photoSet) : []), [preset, photoSet]);
   const openable = !photo && canOpen(preset);
-  const photoColors = available ? (doc.photo ?? ('studio' in available ? PHOTO_SHOTS[available.studio].colors : startColors(basePreset))) : null;
+  const photoColors = available ? (doc.photo ?? (photoSet ? (photoSet.colors ?? ROOMS[photoSet.room].colors) : startColors(basePreset))) : null;
   // The vials of a studio photo keep their cap and liquid in 3D.
   const vialLook = useMemo(
-    () => (basePreset.photo && photoColors ? { cap: photoColors.cap, liquid: photoColors.liquid, metal: basePreset.photo !== 'ledge' } : null),
-    [basePreset, photoColors],
+    () => (basePreset.photo && photoColors ? { cap: photoColors.cap, liquid: photoColors.liquid, metal: photoSet?.bottles[0].kind === 'metal' } : null),
+    [basePreset, photoColors, photoSet],
   );
   // Only round products have a label to turn.
   const turnable = preset.category === 'bottle' || preset.category === 'set';
@@ -309,6 +321,43 @@ export default function App() {
     [update, makeUrl, choosePrintFile],
   );
 
+  /** Fills the labels of a line of products in order, with a bottle more where a studio photo has too few. */
+  const setRowArtwork = async (files: File[]) => {
+    const images: Blob[] = [];
+    try {
+      for (const file of files) {
+        if (images.length >= MAX_BOTTLES) break;
+        if (isPdf(file)) {
+          const source = await openSource(file);
+          try {
+            for (let i = 0; i < source.pages.length && images.length < MAX_BOTTLES; i++) images.push(await canvasBlob(await source.draw(i, { edge: ARTWORK_EDGE }, 'rgba(0,0,0,0)')));
+          } finally {
+            source.close();
+          }
+        } else if (file.type.startsWith('image/')) images.push(file);
+        else setToast(`"${file.name}" is not a PDF or image.`);
+      }
+    } catch (err) {
+      setToast(err instanceof Error ? err.message : 'That file could not be opened.');
+      return;
+    }
+    if (images.length < 2) {
+      if (images.length) await setArtwork('front', files.find((f) => isPdf(f) || f.type.startsWith('image/')) ?? files[0]);
+      return;
+    }
+    const change: Partial<EditorDoc> = { label: null };
+    let count = rowFaces(preset).length;
+    if (basePreset.photo && photoSet && count < images.length) {
+      const last = photoSet.bottles[photoSet.bottles.length - 1];
+      change.photoSet = { ...photoSet, bottles: images.map((_, i) => photoSet.bottles[i] ?? { ...last }) };
+      count = images.length;
+    }
+    const artwork = { ...docRef.current.artwork };
+    images.slice(0, count).forEach((image, i) => (artwork[i ? (`front${i + 1}` as FaceKey) : 'front'] = makeUrl(image)));
+    update({ ...change, artwork });
+    choosePrintFile(files[0]);
+  };
+
   /* ---------------- Export ---------------- */
 
   const exportImage = useCallback(async () => {
@@ -378,6 +427,38 @@ export default function App() {
     if (view === '3d' && photoColors && basePreset.photo && free) patchSettings({ backdrop: photoSceneId(photoColors.wall, photoColors.table) });
   };
 
+  /**
+   * Bottles, room or arrangement of a studio photo. Another room brings its own colors, unless others were picked, and
+   * labels move along with their bottle: `order` tells which of the old bottles each new one was.
+   */
+  const changePhotoSet = (patch: Partial<PhotoSet>, order?: number[]) => {
+    if (!photoSet) return;
+    const change: Partial<EditorDoc> = { photoSet: { ...photoSet, ...patch } };
+    if (patch.room && patch.room !== photoSet.room) {
+      const [old, own] = [photoSet.colors ?? ROOMS[photoSet.room].colors, ROOMS[patch.room].colors];
+      const picked = doc.photo && (doc.photo.wall !== old.wall || doc.photo.table !== old.table);
+      if (picked) change.photo = doc.photo;
+      else {
+        change.photoSet = { ...photoSet, ...patch, colors: undefined };
+        if (doc.photo) change.photo = { ...doc.photo, wall: own.wall, table: own.table };
+      }
+    }
+    if (order) {
+      const faces: FaceKey[] = photoBottles.map((b) => b.face);
+      const artwork = { ...doc.artwork };
+      faces.forEach((face, i) => (artwork[face] = i < order.length ? doc.artwork[faces[order[i]]] : null));
+      // Bottles without their own label repeat the first one.
+      artwork.front ??= doc.artwork.front;
+      change.artwork = artwork;
+      if (label && label.products.length > 1) {
+        const all = label.products.map((_, i) => i);
+        const next = [...order.filter((i) => i < all.length), ...all.filter((i) => !order.includes(i))];
+        change.label = { ...label, products: next.map((i) => label.products[i]), product: Math.max(0, next.indexOf(label.product)) };
+      }
+    }
+    update(change);
+  };
+
   const showDieline = () => setDielineUrl(URL.createObjectURL(dielineBlob()));
   const closeDieline = () => {
     if (dielineUrl) URL.revokeObjectURL(dielineUrl);
@@ -400,6 +481,8 @@ export default function App() {
         const blob = project.artwork[face];
         artwork[face] = blob ? makeUrl(blob) : null;
       });
+      // The vial and carton photo used to be a set, with the vial's own label face.
+      if (project.doc.presetId === 'PH4' && artwork.label) Object.assign(artwork, { front: artwork.label, front2: artwork.front, label: null });
       const next: EditorDoc = { ...project.doc, artwork };
       replace(next);
       setLayer(null);
@@ -446,6 +529,7 @@ export default function App() {
               presetId,
               size: null,
               photo: null,
+              photoSet: null,
               // A studio photo opens as a photo; otherwise the view that was chosen stays.
               ...(getPreset(presetId).photo || basePreset.photo ? { view: undefined } : {}),
               ...moved,
@@ -453,6 +537,9 @@ export default function App() {
           }}
           onSize={(size) => update({ size })}
           photo={inPhoto}
+          photoSet={basePreset.photo ? photoSet : null}
+          liquid={photoColors?.liquid ?? null}
+          onPhotoSet={changePhotoSet}
         />
       );
       break;
@@ -477,6 +564,7 @@ export default function App() {
           finish={doc.finish}
           baseColor={doc.baseColor}
           onUpload={setArtwork}
+          onUploadRow={setRowArtwork}
           onFinish={(finish) => update({ finish })}
           onBaseColor={(baseColor) => update({ baseColor }, 'baseColor')}
           onShowDieline={showDieline}
@@ -495,7 +583,7 @@ export default function App() {
       break;
     case 'scene':
       panelContent = photo && photoColors ? (
-        <PhotoPanel scene={'studio' in photo ? 'vials' : photo.shot.scene} colors={photoColors} onColors={(patch) => update({ photo: { ...photoColors, ...patch } }, 'photo')} settings={settings} onChange={patchSettings} />
+        <PhotoPanel scene={'studio' in photo ? 'vials' : photo.shot.scene} set={photoSet} onSet={changePhotoSet} colors={photoColors} onColors={(patch) => update({ photo: { ...photoColors, ...patch } }, 'photo')} settings={settings} onChange={patchSettings} />
       ) : (
         <ScenePanel settings={settings} onChange={patchSettings} layoutId={doc.layoutId} onLayout={(layoutId) => update({ layoutId })} lid={openable ? doc.open : null} onLid={(open) => update({ open }, 'open')} />
       );
@@ -617,6 +705,7 @@ export default function App() {
               <ProductPhoto
                 ref={viewportRef}
                 shot={photo.shot}
+                aspect={cropAspect(doc.crop)}
                 preset={preset}
                 artwork={artwork}
                 // Board and kraft are colors too; gloss and foil depend on the light in the photo.
@@ -630,10 +719,12 @@ export default function App() {
                 light={settings.lightIntensity}
                 panMode={panMode}
               />
-              ) : photo && photoColors && 'studio' in photo ? (
+              ) : photo && photoColors && photoSet ? (
               <PhotoViewport
                 ref={viewportRef}
-                photo={photo.studio}
+                set={photoSet}
+                items={photoBottles}
+                aspect={cropAspect(doc.crop)}
                 preset={preset}
                 artwork={artwork}
                 finish="matte"
@@ -726,9 +817,20 @@ export default function App() {
                   </ToggleGroup>
                 )}
                 {photo ? (
-                  <span className={`${doc.size ? '' : 'hidden md:inline'} px-3 text-sm text-muted-foreground md:py-1.5`}>
-                    {doc.size ? 'Photos show the standard size' : turnable ? 'Drag to turn the label, scroll or pinch to zoom' : 'Scroll or pinch to zoom, drag to move'}
-                  </span>
+                  <ToggleGroup
+                    type="single"
+                    spacing={1}
+                    value={doc.crop ?? 'full'}
+                    onValueChange={(crop) => crop && update({ crop: crop as CropId })}
+                    aria-label="Crop"
+                    className="shrink-0"
+                  >
+                    {CROPS.map((c) => (
+                      <ToggleGroupItem key={c.id} value={c.id} className="h-9 rounded-lg px-2.5 text-sm text-muted-foreground data-[state=on]:bg-primary data-[state=on]:text-primary-foreground md:px-3">
+                        {c.label}
+                      </ToggleGroupItem>
+                    ))}
+                  </ToggleGroup>
                 ) : VIEWS.map((v) => (
                   <Button
                     key={v.id}
