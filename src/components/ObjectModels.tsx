@@ -24,6 +24,7 @@ import { lidGeometry, wallsGeometry } from '../lib/boxGeometry';
 import { facets, filmBase, filmSide, prism, revolve, roundCorners, sideProfile, softBox, tube } from '../lib/objectGeometry';
 import { textureAspect, uvAspect, uvSize, type Placement, type SafeArea, type Surfaces } from '../lib/artPlacement';
 import { labelFit } from '../lib/shapes';
+import { sheetShell } from '../lib/sheetGeometry';
 import type { TextureMap } from './PackagingModel';
 import { GarmentModel, ModelBoundary, garmentModel } from './GarmentModel';
 
@@ -824,7 +825,48 @@ function ribbonStrip(path: Vec3[], width: number, closed: boolean): THREE.Buffer
   return g;
 }
 
+/** Closed, flexible printed sheet with distinct rear and edge materials. */
+function printedSheet(out: MeshDesc[], thickness: number, surface: (u: number, v: number) => Vec3, pos: Vec3, rot: Vec3, back: MatName = 'paper', nx = 32, ny = 12) {
+  const g = sheetShell(surface, thickness, nx, ny);
+  out.push(
+    { geometry: g.front, mat: 'art', position: pos, rotation: rot },
+    { geometry: g.back, mat: back, position: pos, rotation: rot },
+    { geometry: g.edge, mat: 'paper', position: pos, rotation: rot },
+  );
+}
+
+/** A protective shell, not a phone with a printed back. */
+function buildPhoneCase(w: number, h: number, d: number, ctx: BuildContext): MeshDesc[] {
+  const out: MeshDesc[] = [];
+  const r = w * 0.15, wall = Math.min(w * 0.045, d * 0.28), backT = d * 0.22;
+  const cam = w * 0.4, cx = w / 2 - w * 0.04 - cam / 2, cy = h / 2 - w * 0.04 - cam / 2;
+  const cut = cam * 0.94;
+  const hole = (x: number) => roundedRectPath(new THREE.Path(), cut, cut, cut * 0.24, x, cy);
+  const extrude = (shape: THREE.Shape, depth: number, z: number) => {
+    const g = new THREE.ExtrudeGeometry(shape, { depth, bevelEnabled: false, curveSegments: 12 });
+    g.translate(0, h / 2, z);
+    return g;
+  };
+  const rim = roundedRectShape(w, h, r);
+  rim.holes.push(roundedRectPath(new THREE.Path(), w - wall * 2, h - wall * 2, r - wall));
+  out.push({ geometry: extrude(rim, d, -d / 2), mat: 'body' });
+  const plate = roundedRectShape(w - wall * 0.35, h - wall * 0.35, r - wall * 0.2);
+  plate.holes.push(hole(cx));
+  out.push({ geometry: extrude(plate, backT, -d / 2), mat: 'body' });
+  if (ctx.frontAspect !== null) {
+    const aw = w - w * 0.024, ah = h - w * 0.024;
+    const print = roundedRectShape(aw, ah, r * 0.95);
+    print.holes.push(hole(-cx));
+    out.push({ geometry: shapeArt(print, aw, ah), mat: 'art', position: [0, h / 2, -d / 2 - EPS * 0.25], rotation: [0, Math.PI, 0] });
+  }
+  const lip = roundedRectShape(cam * 1.08, cam * 1.08, cam * 0.27, cx, cy);
+  lip.holes.push(hole(cx));
+  out.push({ geometry: extrude(lip, d * 0.12, -d / 2 - d * 0.12), mat: 'trim' });
+  return out;
+}
+
 function buildDevice(kind: 'phone' | 'phone-case' | 'tablet' | 'watch', w: number, h: number, d: number, ctx: BuildContext): MeshDesc[] {
+  if (kind === 'phone-case' && ctx.photo === false) return buildPhoneCase(w, h, d, ctx);
   const out: MeshDesc[] = [];
   const isWatch = kind === 'watch';
   const yc = isWatch ? h * 0.86 : h / 2;
@@ -1427,8 +1469,12 @@ function buildComposite(kind: CompositeKind, w: number, h: number, d: number, ct
     case 'poster': {
       const t = Math.max(d, 0.002);
       const sheetH = h;
-      add(box(w, sheetH, t), 'paper', [0, sheetH / 2 + h * 0.01, 0]);
-      printedFace(out, w, sheetH, [0, sheetH / 2 + h * 0.01, t / 2 + EPS]);
+      if (ctx.photo === false) {
+        printedSheet(out, t, (u, v) => [(u - 0.5) * w, (v - 0.5) * sheetH, Math.sin(Math.PI * v) * (0.018 + 0.008 * Math.cos(u * Math.PI * 2)) * w], [0, sheetH / 2 + h * 0.01, 0], [0, 0, 0]);
+      } else {
+        add(box(w, sheetH, t), 'paper', [0, sheetH / 2 + h * 0.01, 0]);
+        printedFace(out, w, sheetH, [0, sheetH / 2 + h * 0.01, t / 2 + EPS]);
+      }
       for (const y of [h * 0.01, sheetH + h * 0.01]) {
         add(box(w * 1.04, h * 0.022, Math.max(h * 0.02, t * 3)), 'wood', [0, y, 0]);
       }
@@ -1442,9 +1488,16 @@ function buildComposite(kind: CompositeKind, w: number, h: number, d: number, ct
     case 'paper':
     case 'envelope': {
       const t = Math.max(d, 0.0015);
-      add(box(w, t, h), 'paper', [0, t / 2, 0]);
-      printedFace(out, w, h, [0, t + EPS, 0], [-Math.PI / 2, 0, 0]);
-      printedFace(out, w, h, [0, -EPS, 0], [Math.PI / 2, 0, Math.PI], true);
+      if (ctx.photo === false) {
+        const amplitude = Math.min(w, h) * (kind === 'envelope' ? 0.013 : 0.045);
+        printedSheet(out, t, (u, v) => [(u - 0.5) * w, (v - 0.5) * h,
+          amplitude * (kind === 'envelope' ? Math.sin(Math.PI * u) * Math.sin(Math.PI * v) : 0.7 * Math.pow(u * v, 3) + Math.pow((1 - u) * (1 - v), 4))],
+          [0, t / 2, 0], [-Math.PI / 2, 0, 0], 'artBack');
+      } else {
+        add(box(w, t, h), 'paper', [0, t / 2, 0]);
+        printedFace(out, w, h, [0, t + EPS, 0], [-Math.PI / 2, 0, 0]);
+        printedFace(out, w, h, [0, -EPS, 0], [Math.PI / 2, 0, Math.PI], true);
+      }
       break;
     }
     case 'card': {
@@ -1498,8 +1551,14 @@ function buildComposite(kind: CompositeKind, w: number, h: number, d: number, ct
       add(slab(w * 1.04, baseH, depth * 0.3, baseH * 0.4), 'metal', [0, baseH / 2, 0]);
       for (const s of [-1, 1]) add(box(w * 0.04, baseH * 0.2, depth), 'metal', [s * w * 0.42, baseH * 0.1, 0]);
       const panelH = h - baseH * 0.6;
-      add(box(w, panelH, 0.002), 'paper', [0, baseH * 0.6 + panelH / 2, depth * 0.05]);
-      printedFace(out, w, panelH, [0, baseH * 0.6 + panelH / 2, depth * 0.05 + 0.001 + EPS]);
+      if (ctx.photo === false) {
+        printedSheet(out, Math.max(w * 0.001, 0.0005), (u, v) => [(u - 0.5) * w, (v - 0.5) * panelH,
+          w * 0.022 * Math.sin(Math.PI * v) * (0.55 + 0.45 * Math.cos(u * Math.PI * 2))],
+          [0, baseH * 0.6 + panelH / 2, depth * 0.05], [0, 0, 0]);
+      } else {
+        add(box(w, panelH, 0.002), 'paper', [0, baseH * 0.6 + panelH / 2, depth * 0.05]);
+        printedFace(out, w, panelH, [0, baseH * 0.6 + panelH / 2, depth * 0.05 + 0.001 + EPS]);
+      }
       add(cyl(w * 0.008, w * 0.008, w * 1.02, 12), 'metal', [0, h, depth * 0.05], [0, 0, Math.PI / 2]);
       add(cyl(w * 0.006, w * 0.006, h, 8), 'metal', [0, h / 2, -depth * 0.05]);
       break;
@@ -1509,6 +1568,13 @@ function buildComposite(kind: CompositeKind, w: number, h: number, d: number, ct
       const poleX = -w / 2 - w * 0.02;
       add(cyl(w * 0.012, w * 0.015, poleH, 16), 'metal', [poleX, poleH / 2, 0]);
       add(new THREE.SphereGeometry(w * 0.025, 16, 12), 'gold', [poleX, poleH + w * 0.02, 0]);
+      if (ctx.photo === false) {
+        printedSheet(out, Math.max(d, w * 0.001), (u, v) => [(u - 0.5) * w,
+          (v - 0.5) * h - 0.035 * h * u * u,
+          Math.sin(u * Math.PI * 2.8 + (v - 0.5) * 1.2) * w * 0.055 * u],
+          [poleX + w / 2 + w * 0.012, poleH - h / 2 - h * 0.04, 0], [0, 0, 0], ctx.backAspect === null ? 'art' : 'artBack', 48, 16);
+        break;
+      }
       const g = new THREE.PlaneGeometry(w, h, 40, 1);
       const pos = g.attributes.position;
       for (let i = 0; i < pos.count; i++) {

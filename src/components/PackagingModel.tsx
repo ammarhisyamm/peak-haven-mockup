@@ -31,6 +31,7 @@ import { PhotoMode, VialLook } from '../lib/photoMode';
 import { nasalGeometries, vialGeometries } from '../lib/vialGeometry';
 import { WALL_SLOTS, flapGeometry, lidGeometry, roundedRect, trayGeometry, wallsGeometry } from '../lib/boxGeometry';
 import { getFluteTexture, getGrainTextures } from '../lib/paperTexture';
+import { sheetShell } from '../lib/sheetGeometry';
 import { FULL_WRAP, bottleParts, labelBand, labelFit } from '../lib/shapes';
 import { hasAlpha, isDielineShaped, textureAspect, usePlacedTextures, type Placement, type Surfaces } from '../lib/artPlacement';
 import { ObjectMesh, TOP_REPEATS_FRONT, objectSurfaces } from './ObjectModels';
@@ -539,7 +540,39 @@ function PanelBox({
 }
 
 /** Stickers: a thin BoxGeometry with artwork on the front face. */
-function LabelMesh({ size, textures, baseColor, finish }: SurfaceProps & { size: [number, number, number] }) {
+function LabelMesh(props: SurfaceProps & { size: [number, number, number]; wrap: boolean }) {
+  const photo = useContext(PhotoMode);
+  return photo ? <FlatLabelMesh {...props} /> : <CurvedLabelMesh {...props} />;
+}
+
+function CurvedLabelMesh({ size, textures, baseColor, finish, wrap }: SurfaceProps & { size: [number, number, number]; wrap: boolean }) {
+  const [w, h, d] = size;
+  const shell = useDisposable(() => sheetShell((u, v) => {
+    if (wrap) {
+      const arc = Math.PI * 0.8;
+      const r = w / arc;
+      const angle = (u - 0.5) * arc;
+      return [r * Math.sin(angle), (v - 0.5) * h, r * (Math.cos(angle) - Math.cos(arc / 2))];
+    }
+    // A gentle curl near one edge; print dimensions and UVs remain unchanged.
+    return [(u - 0.5) * w, (v - 0.5) * h, Math.min(w, h) * 0.16 * Math.pow(u, 3) * (0.3 + 0.7 * v)];
+  }, d, 48, 16), [w, h, d, wrap]);
+  const [face, rear, edge] = useMaterials(3);
+  useEffect(() => {
+    applySurface(face, { map: textures.front ?? null, baseColor, finish });
+    applySurface(rear, { map: null, baseColor: '#f1eee7', finish: 'matte' });
+    applySurface(edge, { map: null, baseColor, finish });
+  }, [face, rear, edge, textures.front, baseColor, finish]);
+  return (
+    <group position={[0, h / 2, 0]}>
+      <mesh geometry={shell.front} material={face} />
+      <mesh geometry={shell.back} material={rear} />
+      <mesh geometry={shell.edge} material={edge} />
+    </group>
+  );
+}
+
+function FlatLabelMesh({ size, textures, baseColor, finish }: SurfaceProps & { size: [number, number, number] }) {
   const [w, h, d] = size;
   const geometry = useDisposable(() => new THREE.BoxGeometry(w, h, d), [w, h, d]);
   const materials = useMaterials(BOX_FACE_ORDER.length);
@@ -1176,7 +1209,7 @@ export default function PackagingModel({ preset, textures, finish, baseColor, op
         />
       );
     case 'label':
-      return <LabelMesh key={preset.id} size={layout.size} {...surface} />;
+      return <LabelMesh key={preset.id} size={layout.size} wrap={preset.id === 'L03'} {...surface} />;
     case 'object': {
       const { width, height, depth } = preset.dimensions;
       const k = layout.unitsPerMm;
